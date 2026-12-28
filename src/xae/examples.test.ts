@@ -39,11 +39,11 @@ function runNative(asm: string, target: "x64" | "arm64"): { status: number | nul
   writeFileSync(join(dir, "prog.s"), asm);
   const bin = join(dir, "prog");
   if (target === "arm64") {
-    execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtimeArm], { stdio: "pipe" });
+    execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtimeArm, "-lm"], { stdio: "pipe" });
     const ran = spawnSync("qemu-aarch64-static", [bin], { encoding: "utf8" });
     return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "" };
   }
-  execFileSync("gcc", ["-o", bin, join(dir, "prog.s"), runtimeX64], { stdio: "pipe" });
+  execFileSync("gcc", ["-o", bin, join(dir, "prog.s"), runtimeX64, "-lm"], { stdio: "pipe" });
   const ran = spawnSync(bin, { encoding: "utf8" });
   return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "" };
 }

@@ -2,7 +2,7 @@
 
 `compileMachine(source, { target: "aarch64-macos", box: false })` prints an Apple arm64 Mach-O listing. The option string is `aarch64-macos`. There is no separate command-line flag.
 
-This tree can assemble that listing and check the Mach-O file. It cannot run it. The commands under "On a Mac" are the ones that produce a program you can start.
+This tree can assemble that listing and check the Mach-O file. It cannot run it. The commands under "On a Mac" are the ones that produce a program you can start. A literal with a decimal point lowers to `f64`, and a non-capturing closure lowers to an indirect call. Link a float program with `-lm`.
 
 ## Emit the listing
 

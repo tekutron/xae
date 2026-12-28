@@ -1,16 +1,16 @@
 # Metal on Apple Silicon
 
-`compileMachine(source, { target: "metal", box: false })` prints Metal Shading Language for an integer Xae function. The inference kernels (matmul, matvec, RMSNorm, softmax, RoPE, SiLU, GELU, quantized matvec, attention with a KV cache) live in `src/xae/hw/infer.metal`. A process with no Metal device runs the same math on the CPU through `src/xae/hw/metal_cpu.c`. `runKernel(source, name, args, { target: "metal" })` is that CPU path inside Node.
+`compileMachine(source, { target: "metal", box: false })` prints Metal Shading Language for an integer Xae function. The inference kernels (matmul, matvec, RMSNorm, softmax, RoPE, SiLU, GELU, quantized matvec, attention with a KV cache) live in `src/xae/hw/infer.metal`. A process with no Metal device runs the same math on the CPU through `src/xae/hw/infer.xae`. `runKernel(source, name, args, { target: "metal" })` is that CPU path inside Node.
 
-This Linux tree compiled and ran the CPU kernels. It did not compile `metal.m`, it did not run a Metal device, and it did not load a 24 GB model. The commands under "On a Mac" are the ones that do.
+This Linux tree compiled and ran the CPU kernels in `infer.xae`. It did not run `metal_bridge.xae` on a Metal device, and it did not load a 24 GB model. The commands under "On a Mac" are the ones that do.
 
 `src/xae/hw/load.xae` is the same choice written in Xae. `choose_kind` returns 1 for `f16`, 2 for `q8`, and 3 for `q4`. `choose_strategy` returns 1 for `full`, 2 for `partial`, and 3 for `stream`. `src/xae/hw/kernels.xae` is the CPU math in Xae. `backend(true)` selects the Metal path; `backend(false)` selects the CPU path.
 
-`chooseLoad({ ramBytes, params, metal: true })` picks `f16`, `q8`, or `q4` and `full`, `partial`, or `stream` so the weights fit in half of RAM for a full map, in RAM for a partial map, and otherwise streams Q4. On a Mac pass `metal: true`. Elsewhere the backend is `cpu` and the math is `metal_cpu.c`. Pass `dtype` or `strategy` to override. A pick that does not fit is `{ ok: false, reason }`. The simulated sizes 8, 16, 24, 32, 64, and 128 GB are in `src/xae/load.test.ts`.
+`chooseLoad({ ramBytes, params, metal: true })` picks `f16`, `q8`, or `q4` and `full`, `partial`, or `stream` so the weights fit in half of RAM for a full map, in RAM for a partial map, and otherwise streams Q4. On a Mac pass `metal: true`. Elsewhere the backend is `cpu` and the math is `infer.xae`. Pass `dtype` or `strategy` to override. A pick that does not fit is `{ ok: false, reason }`. The simulated sizes 8, 16, 24, 32, 64, and 128 GB are in `src/xae/load.test.ts`.
 
 ## What the CPU check measured
 
-`gcc` builds `xae-infer` from `metal_bench.c`, `metal_cpu.c`, and `metal_fallback.c`. `xae-infer check` compares a 2×2 matmul, f16 matmul, Q8 and Q4 matvec, RMSNorm, softmax, RoPE, SiLU, GELU, attention, and a KV-cache step with the formulas in `src/xae/numeric.ts`. It also maps a file, pads it to a page, and checks that the pointer is page-aligned and the original bytes are unchanged.
+`compileMachine` builds `xae-infer` from `src/xae/hw/infer.xae`. The check prints a 2×2 matmul, Q8 and Q4 matvec results, RMSNorm, softmax, RoPE, SiLU, GELU, attention, and a KV-cache step. `src/xae/metal.test.ts` compares those numbers with `src/xae/numeric.ts`.
 
 `xae-infer bench` on this machine ran 20 matvecs of a 256×256 f32 matrix on the CPU. One run printed `device cpu` and about 28000 steps per second. That number is one small CPU matvec, not tokens per second of a 24 GB model on a GPU.
 
@@ -32,7 +32,7 @@ The file must be a multiple of the page size before Metal will take it with `new
 xae-infer pad model.bin
 ```
 
-opens the file read-write and extends it with zeros to the next page. The original bytes stay at the start. Do that once. `xae-infer bench model.bin` then maps it and multiplies a 256×256 matrix stored after the 8-byte header. The pointer printed by the tool is the mmap address. On a Mac, `metal.m` registers that address as a shared Metal buffer with no copy. A pointer that was not mapped this way stays on the CPU, so a large model is not copied by accident.
+opens the file read-write and extends it with zeros to the next page. The original bytes stay at the start. Do that once. `xae-infer bench model.bin` then maps it and multiplies a 256×256 matrix stored after the 8-byte header. The pointer printed by the tool is the mmap address. On a Mac, `metal_bridge.xae` is the path that registers that address as a shared Metal buffer. A pointer that was not mapped this way stays on the CPU, so a large model is not copied by accident.
 
 Q8 and Q4 blocks are 32 values. Q8 is an fp16 scale and 32 int8 values. Q4 is an fp16 scale and 16 bytes of nibbles. The low nibble of byte `i` is element `i`, the high nibble is element `i + 16`, and the stored nibble is the signed value plus 8. The same layout is what `gemv_q8` and `gemv_q4` in `infer.metal` read.
 
@@ -43,11 +43,16 @@ KV cache layout is `[seq, heads, dim]`. `kv_attend` writes K and V at `pos` and 
 From the repo root:
 
 ```
-clang -arch arm64 -fobjc-arc -framework Metal -framework Foundation -O2 -o xae-infer \
-  src/xae/hw/metal_bench.c src/xae/hw/metal_cpu.c src/xae/hw/metal.m
+node --experimental-strip-types -e '
+import { writeFileSync, readFileSync } from "node:fs";
+import { compileMachine } from "./src/xae/hw/machine.ts";
+const compiled = compileMachine(readFileSync("src/xae/hw/infer.xae", "utf8"), { box: false, target: "aarch64-macos" });
+if (!compiled.ok) throw new Error(compiled.reason);
+writeFileSync("infer.s", compiled.asm);
+'
+clang -arch arm64 -O2 -o xae-infer infer.s -lm
 codesign -s - xae-infer
-./xae-infer check
-./xae-infer bench
+./xae-infer
 ```
 
 `codesign -s -` is an ad-hoc signature. An unsigned arm64 binary is killed before `main`. Sign again after every relink. See `docs/MACOS.md` for the same rule on the Mach-O listing.
@@ -77,7 +82,7 @@ PY
 ./xae-infer bench weights.bin
 ```
 
-`aligned 1` means the map starts on a page. `metal.m` then builds the weight buffer with `newBufferWithBytesNoCopy` and `MTLResourceStorageModeShared`. Activations are small shared buffers. The weight bytes are not copied.
+`metal_bridge.xae` is the Xae source for `MTLCreateSystemDefaultDevice` and `objc_msgSend`, behind `permit libsystem` and `permit metal`. This tree has not run that file on a Mac.
 
 Set `XAE_METAL_LIB` if `infer.metal` is not at `src/xae/hw/infer.metal`:
 

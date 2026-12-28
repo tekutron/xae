@@ -80,6 +80,27 @@ function aprint(fn: FnEmit, macho = false): string {
   const temp = (i: number) => amem(fn.locals + fn.scratch + i);
   for (const insn of fn.insns) {
     if (insn.op === "imm") lines.push(`ldr x0, =${insn.value}`);
+    else if (insn.op === "fimm") lines.push(`ldr x0, =${BigInt.asIntN(64, insn.bits)}`);
+    else if (insn.op === "fnptr") lines.push(...page("x0", sym(`xae_${insn.name}`)));
+    else if (insn.op === "i2f") lines.push("scvtf d0, x0", "fmov x0, d0");
+    else if (insn.op === "fneg") lines.push("fmov d0, x0", "fneg d0, d0", "fmov x0, d0");
+    else if (insn.op === "fadd" || insn.op === "fsub" || insn.op === "fmul" || insn.op === "fdiv") {
+      const op = insn.op === "fadd" ? "fadd" : insn.op === "fsub" ? "fsub" : insn.op === "fmul" ? "fmul" : "fdiv";
+      lines.push("fmov d0, x0", `ldr x11, ${amem(insn.slot)}`, "fmov d1, x11", `${op} d0, d0, d1`, "fmov x0, d0");
+    } else if (insn.op === "fcmp") {
+      const cond = insn.cc === "lt" ? "mi" : insn.cc === "le" ? "ls" : insn.cc === "gt" ? "gt" : insn.cc === "ge" ? "ge" : insn.cc === "eq" ? "eq" : "ne";
+      lines.push("fmov d0, x0", `ldr x11, ${amem(insn.slot)}`, "fmov d1, x11", "fcmp d0, d1", `cset x0, ${cond}`);
+    } else if (insn.op === "callptr") {
+      lines.push("mov x16, x0");
+      for (let i = 0; i < insn.n; i++) lines.push(`ldr ${AARG[i]}, ${temp(i)}`);
+      lines.push("blr x16");
+    } else if (insn.op === "fsqrt" || insn.op === "fexp" || insn.op === "flog" || insn.op === "ftanh") {
+      const lib = insn.op === "fsqrt" ? "sqrt" : insn.op === "fexp" ? "exp" : insn.op === "flog" ? "log" : "tanh";
+      lines.push("fmov d0, x0", `bl ${sym(lib)}`, "fmov x0, d0");
+    } else if (insn.op === "fsay") {
+      if (macho) lines.push("sub sp, sp, #16", "str x0, [sp]", ...page("x0", ".Lxae_ffmt"), `bl ${sym("printf")}`, "add sp, sp, #16");
+      else lines.push("fmov d0, x0", ...page("x0", ".Lxae_ffmt"), "bl printf");
+    }
     else if (insn.op === "load") lines.push(`ldr x0, ${amem(insn.slot)}`);
     else if (insn.op === "shield") lines.push(...shield(macho));
     else if (insn.op === "lit") lines.push(...page("x0", `.Lxae_s${insn.id}`), "ldr x10, =18014398509481984", "orr x0, x0, x10");
@@ -278,7 +299,15 @@ function aprint(fn: FnEmit, macho = false): string {
       else lines.push(`ldr x11, =${insn.value}`, "cmp x0, x11", `b.${cond} ${loc(insn.name)}`);
     } else if (insn.op === "inrange") lines.push(`ldr x0, ${amem(insn.slot)}`, ...shield(macho), `str x0, ${amem(insn.slot)}`);
   }
-  return lines.map((line) => (line.endsWith(":") || line.startsWith(".") ? line : `  ${line}`)).join("\n");
+  const widened: string[] = [];
+  for (const line of lines) {
+    const hit = line.match(/\[x29, #-(\d+)\]/);
+    if (hit && Number(hit[1]) > 255) {
+      widened.push(`mov x17, #-${hit[1]}`);
+      widened.push(line.replace(hit[0], "[x29, x17]"));
+    } else widened.push(line);
+  }
+  return widened.map((line) => (line.endsWith(":") || line.startsWith(".") ? line : `  ${line}`)).join("\n");
 }
 
 export function assembleArm64(image: Image): string {
@@ -286,6 +315,8 @@ export function assembleArm64(image: Image): string {
     ".section .rodata",
     ".Lxae_fmt:",
     '  .asciz "%ld\\n"',
+    ".Lxae_ffmt:",
+    '  .asciz "%.16g\\n"',
     ".Lxae_hi:",
     "  .quad 9007199254740991",
     ".Lxae_lo:",
@@ -323,6 +354,7 @@ export function assembleMachO(image: Image): string {
     "  bl _exit",
     ".section __TEXT,__const",
     ...data(".Lxae_fmt", ['  .asciz "%ld\\n"']),
+    ...data(".Lxae_ffmt", ['  .asciz "%.16g\\n"']),
     ...data(".Lxae_hi", ["  .quad 9007199254740991"]),
     ...data(".Lxae_lo", ["  .quad -9007199254740991"]),
     ...data(".Lxae_null", ["  .quad 5", "  .quad 0"]),

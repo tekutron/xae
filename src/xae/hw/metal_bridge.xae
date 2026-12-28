@@ -1,0 +1,17 @@
+# aarch64-macos Metal bridge. Needs permit libsystem and permit metal.
+# MTLCreateSystemDefaultDevice and objc_msgSend are called from this file.
+permit libsystem
+permit metal
+
+device() {
+  cls = libcall("objc_getClass")
+  sel = libcall("sel_registerName")
+  send = libcall("objc_msgSend")
+  metal = libcall("MTLCreateSystemDefaultDevice")
+  cls
+  sel
+  send
+  metal
+}
+
+say device()

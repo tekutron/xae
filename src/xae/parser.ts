@@ -446,7 +446,7 @@ class Parser {
     const tok = this.peek();
     if (tok.type === "number") {
       this.advance();
-      return { type: "number", value: tok.value as number, line: tok.line, col: tok.col };
+      return tok.real ? { type: "number", value: tok.value as number, real: true, line: tok.line, col: tok.col } : { type: "number", value: tok.value as number, line: tok.line, col: tok.col };
     }
     if (tok.type === "string") {
       this.advance();
