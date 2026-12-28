@@ -26,7 +26,7 @@ A list that holds floats is a separate heap kind. `push`, `len`, and index load 
 ## Still needed for self-hosting
 
 1. Move the compact formatter, the `XAIR` encoder and decoder, and the lexer and parser from TypeScript into Xae, with parity tests against the seed.
-2. Rebuild the wasm numeric port from Xae and drop `numeric.wasm.ts`.
+2. Rebuild the pointer-based wasm numeric port from Xae and drop `numeric.wasm.ts`. `target: "wasm32"` already emits a module for integer `say`.
 3. Run `metal_bridge.xae` on a Mac so `MTLCreateSystemDefaultDevice` and `objc_msgSend` are reached from Xae.
 4. Drop the C, Rust, and Go bench harnesses after the Xae programs can time themselves.
 5. Replace the TypeScript printers in `src/xae/hw/` with Xae printers.

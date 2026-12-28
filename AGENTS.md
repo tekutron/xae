@@ -56,6 +56,11 @@ console.log(compileMachine(src, { box: false, target: "x64" }).ok);
 | `"aarch64-macos"` | Apple arm64 Mach-O assembly. That string is the `--target aarch64-macos` name. There is no separate command-line flag. Assemble, link, and ad-hoc sign it with the commands in `docs/MACOS.md`. |
 | `"ptx"` | PTX text for sm_75. Nothing here loads it onto a GPU. `runKernel` runs the same instruction list on the CPU. |
 | `"metal"` | Metal Shading Language for an integer function, plus the inference kernels in `src/xae/hw/infer.metal`. No Metal device is linked into Node, so `runKernel` runs the CPU kernels. The Mac build is in `docs/MACOS_GPU.md`. |
+| `"riscv64-linux"` | Linux RISC-V 64 assembly. `riscv64-linux-gnu-gcc -static`, then `qemu-riscv64-static`. |
+| `"x86_64-macos"` | Apple x86-64 Mach-O assembly. |
+| `"x86_64-windows"` | Microsoft x64 assembly. |
+| `"wasm32"` | A wasm32 module. Node runs it with a `say` import. |
+| `"spirv"` | SPIR-V compute text. |
 
 `box` defaults to on. `box: false` skips the predictor and emits the ordinary program. There is no command-line `--target` flag. Pass `target: "aarch64-macos"` to `compileMachine`.
 
