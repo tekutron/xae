@@ -60,6 +60,23 @@ function printFn(fn: FnEmit): string {
     } else if (insn.op === "fsqrt" || insn.op === "fexp" || insn.op === "flog" || insn.op === "ftanh") {
       const lib = insn.op === "fsqrt" ? "sqrt" : insn.op === "fexp" ? "exp" : insn.op === "flog" ? "log" : "tanh";
       lines.push("fmv.d.x fa0, a0", `call ${lib}`, "fmv.x.d a0, fa0");
+    } else if (insn.op === "fllen") {
+      lines.push("li t0, 18014398509481984", "sub a0, a0, t0", "ld a0, 8(a0)");
+    } else if (insn.op === "flload") {
+      lines.push("li t0, 18014398509481984", "sub a0, a0, t0", `ld t1, ${mem(insn.slot)}`);
+      if (!insn.proven) {
+        const bad = `.Lxae_fl${serial}`;
+        const ok = `.Lxae_fle${serial++}`;
+        lines.push("bltz t1, " + bad, "ld t2, 8(a0)", "bge t1, t2, " + bad, "ld t3, 24(a0)", "slli t1, t1, 3", "add t3, t3, t1", "ld a0, 0(t3)", "j " + ok, bad + ":", "li a0, 1", "call exit", ok + ":");
+      } else lines.push("ld t3, 24(a0)", "slli t1, t1, 3", "add t3, t3, t1", "ld a0, 0(t3)");
+      lines.push("fmv.d.x ft0, a0");
+    } else if (insn.op === "flstore") {
+      lines.push("mv t4, a0", `ld a0, ${mem(insn.slot)}`, "li t0, 18014398509481984", "sub a0, a0, t0", `ld t1, ${mem(insn.index)}`);
+      if (!insn.proven) {
+        const bad = `.Lxae_fs${serial}`;
+        const ok = `.Lxae_fse${serial++}`;
+        lines.push("bltz t1, " + bad, "ld t2, 8(a0)", "bge t1, t2, " + bad, "ld t3, 24(a0)", "slli t1, t1, 3", "add t3, t3, t1", "sd t4, 0(t3)", "j " + ok, bad + ":", "li a0, 1", "call exit", ok + ":");
+      } else lines.push("ld t3, 24(a0)", "slli t1, t1, 3", "add t3, t3, t1", "sd t4, 0(t3)");
     } else if (insn.op === "fsay") {
       lines.push("mv a1, a0", "lla a0, .Lxae_ffmt", "call printf");
     } else if (insn.op === "load") lines.push(`ld a0, ${mem(insn.slot)}`);

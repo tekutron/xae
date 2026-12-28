@@ -6,7 +6,7 @@ import { compileMachine } from "./machine.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** Compile the Xae runtime for one target and append the machine helpers. */
-export function runtimeAsm(target?: "arm64" | "aarch64-macos" | "riscv64-linux"): string {
+export function runtimeAsm(target?: "arm64" | "aarch64-macos" | "riscv64-linux" | "x86_64-windows"): string {
   const source = readFileSync(join(here, "runtime.xae"), "utf8");
   const compiled = compileMachine(source, { box: false, runtime: true, target });
   if (!compiled.ok) throw new Error(compiled.reason);
@@ -18,7 +18,7 @@ export function runtimeAsm(target?: "arm64" | "aarch64-macos" | "riscv64-linux")
   return `${body}\n${helpers(target)}\n`;
 }
 
-function stripRuntime(asm: string, target?: "arm64" | "aarch64-macos" | "riscv64-linux"): string {
+function stripRuntime(asm: string, target?: "arm64" | "aarch64-macos" | "riscv64-linux" | "x86_64-windows"): string {
   if (target === "aarch64-macos") {
     const cut = asm.indexOf(".globl _xae_overflow");
     return cut >= 0 ? asm.slice(0, cut) : asm;
@@ -30,10 +30,11 @@ function stripRuntime(asm: string, target?: "arm64" | "aarch64-macos" | "riscv64
   return end >= 0 ? head.slice(0, end) : cut >= 0 ? asm.slice(0, cut) : head;
 }
 
-function helpers(target?: "arm64" | "aarch64-macos" | "riscv64-linux"): string {
+function helpers(target?: "arm64" | "aarch64-macos" | "riscv64-linux" | "x86_64-windows"): string {
   if (target === "aarch64-macos") return MAC_HELPERS;
   if (target === "arm64") return ARM_HELPERS;
   if (target === "riscv64-linux") return RV_HELPERS;
+  if (target === "x86_64-windows") return WIN_HELPERS;
   return X64_HELPERS;
 }
 
@@ -152,6 +153,151 @@ xae_shr:
 .globl xae_shl
 xae_shl:
   sll a0, a0, a1
+  ret
+`;
+
+const WIN_HELPERS = `
+.bss
+.balign 8
+.Lxae_rt_state:
+  .skip 8192
+.Lxae_written:
+  .skip 8
+.text
+.globl xae_sys_state
+xae_sys_state:
+  leaq .Lxae_rt_state(%rip), %rax
+  ret
+.globl xae_sys_page
+xae_sys_page:
+  subq $72, %rsp
+  leaq 32(%rsp), %rcx
+  call GetSystemInfo
+  movl 36(%rsp), %eax
+  addq $72, %rsp
+  ret
+.globl xae_sys_ram
+xae_sys_ram:
+  subq $104, %rsp
+  movl $64, 32(%rsp)
+  leaq 32(%rsp), %rcx
+  call GlobalMemoryStatusEx
+  movq 40(%rsp), %rax
+  addq $104, %rsp
+  ret
+.globl xae_sys_map
+xae_sys_map:
+  movq %rcx, %rdx
+  xorl %ecx, %ecx
+  movl $0x2000, %r8d
+  movl $0x01, %r9d
+  subq $40, %rsp
+  call VirtualAlloc
+  addq $40, %rsp
+  testq %rax, %rax
+  jnz .Lxae_map_ok
+  movq $-1, %rax
+.Lxae_map_ok:
+  ret
+.globl xae_sys_commit
+xae_sys_commit:
+  movl $0x1000, %r8d
+  movl $0x04, %r9d
+  subq $40, %rsp
+  call VirtualAlloc
+  addq $40, %rsp
+  ret
+.globl xae_ld64
+xae_ld64:
+  movq (%rcx), %rax
+  ret
+.globl xae_st64
+xae_st64:
+  movq %rdx, (%rcx)
+  xorl %eax, %eax
+  ret
+.globl xae_ld8
+xae_ld8:
+  movzbq (%rcx), %rax
+  ret
+.globl xae_st8
+xae_st8:
+  movb %dl, (%rcx)
+  xorl %eax, %eax
+  ret
+.globl xae_sys_out
+xae_sys_out:
+  movq %rdx, %r8
+  movq %rcx, %rdx
+  movq %r8, %r10
+  subq $56, %rsp
+  movq %rdx, 40(%rsp)
+  movq %r10, 48(%rsp)
+  movl $-11, %ecx
+  call GetStdHandle
+  movq %rax, %rcx
+  movq 40(%rsp), %rdx
+  movq 48(%rsp), %r8
+  leaq .Lxae_written(%rip), %r9
+  movq $0, 32(%rsp)
+  call WriteFile
+  addq $56, %rsp
+  ret
+.globl xae_sys_err
+xae_sys_err:
+  movq %rdx, %r8
+  movq %rcx, %rdx
+  movq %r8, %r10
+  subq $56, %rsp
+  movq %rdx, 40(%rsp)
+  movq %r10, 48(%rsp)
+  movl $-12, %ecx
+  call GetStdHandle
+  movq %rax, %rcx
+  movq 40(%rsp), %rdx
+  movq 48(%rsp), %r8
+  leaq .Lxae_written(%rip), %r9
+  movq $0, 32(%rsp)
+  call WriteFile
+  addq $56, %rsp
+  ret
+.globl xae_sys_quit
+xae_sys_quit:
+  movq %rcx, %r10
+  subq $40, %rsp
+  movq %r10, %rcx
+  call ExitProcess
+.globl xae_sys_flush
+xae_sys_flush:
+  xorl %eax, %eax
+  ret
+.globl xae_sys_pid
+xae_sys_pid:
+  subq $40, %rsp
+  call GetCurrentProcessId
+  addq $40, %rsp
+  ret
+.globl xae_band
+xae_band:
+  movq %rcx, %rax
+  andq %rdx, %rax
+  ret
+.globl xae_bor
+xae_bor:
+  movq %rcx, %rax
+  orq %rdx, %rax
+  ret
+.globl xae_shr
+xae_shr:
+  movq %rcx, %rax
+  movq %rdx, %rcx
+  shrq %cl, %rax
+  ret
+.globl xae_shl
+xae_shl:
+  movq %rcx, %rax
+  movq %rdx, %rcx
+  shlq %cl, %rax
   ret
 `;
 

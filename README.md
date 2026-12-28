@@ -174,7 +174,7 @@ The language lives in `src/xae`:
 - `compile.ts` bytecode, shield proofs, and the register folds
 - `vm.ts` stack core
 - `kernel.ts` vector and tensor kernels
-- `port/numeric.xae` packed numeric demo. The wasm bytes in `port/numeric.wasm.ts` stay until that port is rebuilt from Xae
+- `port/numeric.xae` packed numeric demo. `port/numeric.wasm.ts` is the wasm32 build of that demo and of `port/wasm_port.xae`
 - `machine.ts` wasm arena and the JavaScript fallback
 - `gpu.ts` async f32 matmul, WebGPU or CPU
 - `stdlib.ts` builtins
