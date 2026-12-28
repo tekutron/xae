@@ -54,6 +54,7 @@ export interface Token {
   type: TokenType;
   lexeme: string;
   value?: string | number;
+  real?: boolean;
   line: number;
   col: number;
   start: number;
@@ -215,6 +216,7 @@ export function lex(source: string, options: LexOptions = {}): Token[] {
       }
       const raw = source.slice(start, i);
       emit("number", start, startLine, startCol, Number(raw));
+      if (raw.includes(".")) tokens[tokens.length - 1].real = true;
       continue;
     }
 

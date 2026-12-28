@@ -8,7 +8,7 @@ const LAYERS: LayerInfo[] = [
   { layer: 2, name: "numeric", entry: "gemm, rmsnorm, softmax, rope, silu, gelu, attention" },
   { layer: 3, name: "loader", entry: "chooseLoad" },
   { layer: 4, name: "permits", entry: "memory, syscall, libsystem, simd, metal, device, layer" },
-  { layer: 5, name: "gpu", entry: "infer.metal and metal_cpu.c" },
+  { layer: 5, name: "gpu", entry: "infer.metal and infer.xae" },
   { layer: 6, name: "devices", entry: "mmap weights, devmap" },
 ];
 

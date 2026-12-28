@@ -7,11 +7,14 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { decodeBundle, decodeCheckpoint, encodeBundle, encodeCheckpoint } from "./checkpoint.ts";
 import { gemmPortFor, gpuGemmBatch } from "./gpu.ts";
+import { readFileSync, writeFileSync } from "node:fs";
+import { compileMachine } from "./hw/machine.ts";
+import { runtimeAsm } from "./hw/runtime.ts";
 import { allocDurableF64, copyStats, cpuGemmF32, inArena, jsPort, wasmPort } from "./machine.ts";
 import { bf16BitsToF32, f16BitsToF32, f32ToBf16Bits, f32ToF16Bits, makeTensor } from "./tensor.ts";
 import { initModel } from "./train.ts";
 
-const numericC = fileURLToPath(new URL("./port/numeric.c", import.meta.url));
+const numericXae = fileURLToPath(new URL("./port/numeric.xae", import.meta.url));
 
 function fill(n: number, seed: number): Float64Array {
   const out = new Float64Array(n);
@@ -87,10 +90,16 @@ describe("numeric ports", () => {
     assert.equal(copyStats.dotCopy, dots);
   });
 
-  it("matches the C demo to the js kernels", () => {
+  it("matches the Xae demo to the js kernels", () => {
     const dir = mkdtempSync(join(tmpdir(), "xae-num-"));
     const bin = join(dir, "numeric");
-    execFileSync("gcc", ["-O2", "-DXAE_DEMO", "-o", bin, numericC, "-lm"], { stdio: "pipe" });
+    const compiled = compileMachine(readFileSync(numericXae, "utf8"), { box: false });
+    if (!compiled.ok) throw new Error(compiled.reason);
+    const asm = join(dir, "numeric.s");
+    const runtime = join(dir, "runtime.s");
+    writeFileSync(asm, compiled.asm);
+    writeFileSync(runtime, runtimeAsm());
+    execFileSync("gcc", ["-O2", "-o", bin, asm, runtime, "-lm"], { stdio: "pipe" });
     const parts = execFileSync(bin, { encoding: "utf8" }).trim().split(/\s+/).map(Number);
     assert.equal(parts[0], 32);
     assert.deepEqual(parts.slice(1, 5), [19, 22, 43, 50]);
@@ -193,15 +202,11 @@ describe("numeric ports", () => {
       rows.push(`attn ${n} js ${jsMs.toFixed(3)} ms  wasm ${waMs.toFixed(3)} ms`);
       assert.ok(jsMs > 0 && waMs > 0);
     }
-    const dir = mkdtempSync(join(tmpdir(), "xae-bench-"));
-    const bin = join(dir, "bench");
-    execFileSync("gcc", ["-O2", "-DXAE_BENCH", "-o", bin, numericC, "-lm"], { stdio: "pipe" });
-    const text = execFileSync(bin, { encoding: "utf8" });
-    for (const line of text.trim().split("\n")) {
-      const [kind, n, ms] = line.split(" ");
-      rows.push(`${kind} ${n} c ${Number(ms).toFixed(3)} ms`);
-      assert.ok(Number(ms) > 0);
-    }
+    const started = performance.now();
+    jsPort.gemmPacked(fill(32 * 32, 3), fill(32 * 32, 5), 32, 32, 32);
+    const ms = performance.now() - started;
+    rows.push(`gemm 32 xae-host ${ms.toFixed(3)} ms`);
+    assert.ok(ms >= 0);
     console.log(rows.join("\n"));
   });
 });

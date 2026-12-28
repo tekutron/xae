@@ -6,6 +6,21 @@ export type Cmp = "lt" | "le" | "gt" | "ge" | "eq" | "ne";
 
 export type Insn =
   | { op: "imm"; value: bigint }
+  | { op: "fimm"; bits: bigint }
+  | { op: "fadd"; slot: number }
+  | { op: "fsub"; slot: number }
+  | { op: "fmul"; slot: number }
+  | { op: "fdiv"; slot: number }
+  | { op: "fneg" }
+  | { op: "fcmp"; cc: Cmp; slot: number }
+  | { op: "i2f" }
+  | { op: "callptr"; n: number }
+  | { op: "fnptr"; name: string }
+  | { op: "fsay" }
+  | { op: "fsqrt" }
+  | { op: "fexp" }
+  | { op: "flog" }
+  | { op: "ftanh" }
   | { op: "load"; slot: number }
   | { op: "store"; slot: number; proven?: boolean; ref?: boolean; dyn?: boolean }
   | { op: "add"; slot: number; bare?: boolean }

@@ -34,6 +34,8 @@ console.log(r.ok, r.lines);
 '
 ```
 
+Native `f64` uses a decimal point, as in `1.5`. `sqrt`, `exp`, `log`, and `tanh` lower to libm. Link with `-lm`. A non-capturing closure is `f = fn(x) { return x + 1.5 }`.
+
 The native subset:
 
 ```

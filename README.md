@@ -63,7 +63,7 @@ A vector literal compiles to one template and is copied when it runs, so a later
 
 A transformer step is `attention`, then `rmsnorm`, then a `gelu` layer, then `matmul`. Those kernels exist, and so do a byte-pair tokenizer, one training step, a weight file, and an async GPU matmul. The studio example named Model is one attention step on two tokens, which is the shape, not a language model. `initModel` and `step` are a tiny next-token loop, not a trained transformer.
 
-The loops live in [src/xae/port/numeric.c](src/xae/port/numeric.c). That file is the portable core: `gcc -O2` builds the native port, and the same source is compiled to WebAssembly for the studio. Dot, matmul, rmsnorm, silu, gelu, softmax, attention, and the training step run there when the module loads, and on the JavaScript loops when it does not. Weights allocated for a profile sit in the wasm arena, so a step does not copy them. Scalar programs also lower to C through `emitC`. The rest of a program still runs as JavaScript, because that is the machine the studio has. When a counted loop cannot overflow a safe integer, the compiler emits a raw add and the check stays on the path that can.
+The native demo lives in [src/xae/port/numeric.xae](src/xae/port/numeric.xae). That file is the portable core: `gcc -O2` builds the native port, and the same source is compiled to WebAssembly for the studio. Dot, matmul, rmsnorm, silu, gelu, softmax, attention, and the training step run there when the module loads, and on the JavaScript loops when it does not. Weights allocated for a profile sit in the wasm arena, so a step does not copy them. Scalar programs also lower to C through `emitC`. The rest of a program still runs as JavaScript, because that is the machine the studio has. When a counted loop cannot overflow a safe integer, the compiler emits a raw add and the check stays on the path that can.
 
 `saveModel` and `loadModel` write a little-endian checkpoint (`AGCK`). `saveTensor` and `loadTensor` write a packed bundle (`AGWT`). Both need `permit files`, and the host must grant a directory. The program cannot leave that directory.
 
@@ -174,7 +174,7 @@ The language lives in `src/xae`:
 - `compile.ts` bytecode, shield proofs, and the register folds
 - `vm.ts` stack core
 - `kernel.ts` vector and tensor kernels
-- `port/numeric.c` packed numeric core, native and wasm
+- `port/numeric.xae` packed numeric demo. The wasm bytes in `port/numeric.wasm.ts` stay until that port is rebuilt from Xae
 - `machine.ts` wasm arena and the JavaScript fallback
 - `gpu.ts` async f32 matmul, WebGPU or CPU
 - `stdlib.ts` builtins

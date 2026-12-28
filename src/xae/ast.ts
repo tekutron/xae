@@ -15,7 +15,7 @@ export type BinOp =
   | "is";
 
 export type Expr =
-  | { type: "number"; value: number; line: number; col: number }
+  | { type: "number"; value: number; real?: boolean; line: number; col: number }
   | { type: "string"; value: string; line: number; col: number }
   | { type: "bool"; value: boolean; line: number; col: number }
   | { type: "null"; line: number; col: number }

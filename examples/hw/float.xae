@@ -1,0 +1,9 @@
+say 1.5 + 2.25
+say sqrt(2.25)
+add(a, b) {
+  return a + b
+}
+f = fn(x) {
+  return add(x, 1.5)
+}
+say f(2.5)

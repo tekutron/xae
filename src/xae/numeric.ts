@@ -130,7 +130,7 @@ export function jsAttention(
   return out;
 }
 
-/** One next-token step. Updates embed and wout in place. Layout matches numeric.c. */
+/** One next-token step. Updates embed and wout in place. Layout matches numeric.xae. */
 export function jsStep(
   embed: Float64Array,
   wout: Float64Array,

@@ -11,6 +11,9 @@ Xae (pronounced "zay") is the language. Start here, then open the doc that match
 - docs/LAYER0.md — the native machine, the sealed predictor boundary, and measured speed
 - docs/LAYER1.md — text, vectors, records, guard, and range on that machine, and what is not done yet
 - docs/NONXAE.md — remaining non-Xae files, and the next burn-down
+- src/xae/hw/infer.xae — CPU inference check
+- src/xae/port/numeric.xae — numeric demo
+- examples/hw/float.xae — native f64 and a non-capturing closure
 - AGENTS.md — how to build, test, run, and change the compiler
 - examples/ — programs the test suite runs. A documented program that stops compiling fails the suite
 - bench/run.sh — reproducible timings against C, Rust, and Go

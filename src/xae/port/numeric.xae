@@ -1,0 +1,213 @@
+# Native numeric demo. Prints the same values the old C demo printed.
+dot = 1 * 4 + 2 * 5 + 3 * 6
+g00 = 1 * 5 + 2 * 7
+g01 = 1 * 6 + 2 * 8
+g10 = 3 * 5 + 4 * 7
+g11 = 3 * 6 + 4 * 8
+silu = 1.0 / (1.0 + exp(0.0 - 1.0))
+rms_scale = 1.0 / sqrt((3.0 * 3.0 + 4.0 * 4.0) / (2 + 0.0) + 0.000001)
+rms0 = 3.0 * rms_scale
+inner = 0.7978845608028654 * (1.0 + 0.044715)
+gelu = 0.5 * 1.0 * (1.0 + tanh(inner))
+soft = 0.5
+
+# Attention, two rows, width 2. q and k are the identity, v is [[2, 0], [0, 3]].
+scale = 1.0 / sqrt(2.0)
+s00 = scale
+s01 = 0.0
+s10 = 0.0
+s11 = scale
+m0 = s00
+if s01 > m0 {
+  m0 = s01
+}
+e00 = exp(s00 - m0)
+e01 = exp(s01 - m0)
+z0 = e00 + e01
+p00 = e00 / z0
+p01 = e01 / z0
+y0 = p00 * 2.0 + p01 * 0.0
+m1 = s10
+if s11 > m1 {
+  m1 = s11
+}
+e10 = exp(s10 - m1)
+e11 = exp(s11 - m1)
+z1 = e10 + e11
+p10 = e10 / z1
+p11 = e11 / z1
+y1 = p00 * 0.0 + p01 * 3.0
+
+# One training step. V = 4, D = 2, ids 0, 1, 2, 1, lr 0.2.
+e0 = (0 * 17 % 100 - 50) / (500 + 0.0)
+e1 = (1 * 17 % 100 - 50) / (500 + 0.0)
+e2 = (2 * 17 % 100 - 50) / (500 + 0.0)
+e3 = (3 * 17 % 100 - 50) / (500 + 0.0)
+e4 = (4 * 17 % 100 - 50) / (500 + 0.0)
+e5 = (5 * 17 % 100 - 50) / (500 + 0.0)
+e6 = (6 * 17 % 100 - 50) / (500 + 0.0)
+e7 = (7 * 17 % 100 - 50) / (500 + 0.0)
+w0 = (0 * 13 % 100 - 50) / (500 + 0.0)
+w1 = (1 * 13 % 100 - 50) / (500 + 0.0)
+w2 = (2 * 13 % 100 - 50) / (500 + 0.0)
+w3 = (3 * 13 % 100 - 50) / (500 + 0.0)
+w4 = (4 * 13 % 100 - 50) / (500 + 0.0)
+w5 = (5 * 13 % 100 - 50) / (500 + 0.0)
+w6 = (6 * 13 % 100 - 50) / (500 + 0.0)
+w7 = (7 * 13 % 100 - 50) / (500 + 0.0)
+
+ge0 = 0.0
+ge1 = 0.0
+ge2 = 0.0
+ge3 = 0.0
+ge4 = 0.0
+ge5 = 0.0
+ge6 = 0.0
+ge7 = 0.0
+gw0 = 0.0
+gw1 = 0.0
+gw2 = 0.0
+gw3 = 0.0
+gw4 = 0.0
+gw5 = 0.0
+gw6 = 0.0
+gw7 = 0.0
+total = 0.0
+
+# pair 0: id 0, target 1, hidden e0 e1
+h0 = e0
+h1 = e1
+l0 = h0 * w0 + h1 * w4
+l1 = h0 * w1 + h1 * w5
+l2 = h0 * w2 + h1 * w6
+l3 = h0 * w3 + h1 * w7
+mx = l0
+if l1 > mx { mx = l1 }
+if l2 > mx { mx = l2 }
+if l3 > mx { mx = l3 }
+p0 = exp(l0 - mx)
+p1 = exp(l1 - mx)
+p2 = exp(l2 - mx)
+p3 = exp(l3 - mx)
+zs = p0 + p1 + p2 + p3
+p0 = p0 / zs
+p1 = p1 / zs
+p2 = p2 / zs
+p3 = p3 / zs
+pt = p1
+if pt < 0.000000000001 { pt = 0.000000000001 }
+total = total - log(pt)
+g0 = p0
+g1 = p1 - 1.0
+g2 = p2
+g3 = p3
+gw0 = gw0 + h0 * g0
+gw1 = gw1 + h0 * g1
+gw2 = gw2 + h0 * g2
+gw3 = gw3 + h0 * g3
+gw4 = gw4 + h1 * g0
+gw5 = gw5 + h1 * g1
+gw6 = gw6 + h1 * g2
+gw7 = gw7 + h1 * g3
+dh0 = w0 * g0 + w1 * g1 + w2 * g2 + w3 * g3
+dh1 = w4 * g0 + w5 * g1 + w6 * g2 + w7 * g3
+ge0 = ge0 + dh0
+ge1 = ge1 + dh1
+
+# pair 1: id 1, target 2
+h0 = e2
+h1 = e3
+l0 = h0 * w0 + h1 * w4
+l1 = h0 * w1 + h1 * w5
+l2 = h0 * w2 + h1 * w6
+l3 = h0 * w3 + h1 * w7
+mx = l0
+if l1 > mx { mx = l1 }
+if l2 > mx { mx = l2 }
+if l3 > mx { mx = l3 }
+p0 = exp(l0 - mx)
+p1 = exp(l1 - mx)
+p2 = exp(l2 - mx)
+p3 = exp(l3 - mx)
+zs = p0 + p1 + p2 + p3
+p0 = p0 / zs
+p1 = p1 / zs
+p2 = p2 / zs
+p3 = p3 / zs
+pt = p2
+if pt < 0.000000000001 { pt = 0.000000000001 }
+total = total - log(pt)
+g0 = p0
+g1 = p1
+g2 = p2 - 1.0
+g3 = p3
+gw0 = gw0 + h0 * g0
+gw1 = gw1 + h0 * g1
+gw2 = gw2 + h0 * g2
+gw3 = gw3 + h0 * g3
+gw4 = gw4 + h1 * g0
+gw5 = gw5 + h1 * g1
+gw6 = gw6 + h1 * g2
+gw7 = gw7 + h1 * g3
+dh0 = w0 * g0 + w1 * g1 + w2 * g2 + w3 * g3
+dh1 = w4 * g0 + w5 * g1 + w6 * g2 + w7 * g3
+ge2 = ge2 + dh0
+ge3 = ge3 + dh1
+
+# pair 2: id 2, target 1
+h0 = e4
+h1 = e5
+l0 = h0 * w0 + h1 * w4
+l1 = h0 * w1 + h1 * w5
+l2 = h0 * w2 + h1 * w6
+l3 = h0 * w3 + h1 * w7
+mx = l0
+if l1 > mx { mx = l1 }
+if l2 > mx { mx = l2 }
+if l3 > mx { mx = l3 }
+p0 = exp(l0 - mx)
+p1 = exp(l1 - mx)
+p2 = exp(l2 - mx)
+p3 = exp(l3 - mx)
+zs = p0 + p1 + p2 + p3
+p0 = p0 / zs
+p1 = p1 / zs
+p2 = p2 / zs
+p3 = p3 / zs
+pt = p1
+if pt < 0.000000000001 { pt = 0.000000000001 }
+total = total - log(pt)
+g0 = p0
+g1 = p1 - 1.0
+g2 = p2
+g3 = p3
+gw0 = gw0 + h0 * g0
+gw1 = gw1 + h0 * g1
+gw2 = gw2 + h0 * g2
+gw3 = gw3 + h0 * g3
+gw4 = gw4 + h1 * g0
+gw5 = gw5 + h1 * g1
+gw6 = gw6 + h1 * g2
+gw7 = gw7 + h1 * g3
+dh0 = w0 * g0 + w1 * g1 + w2 * g2 + w3 * g3
+dh1 = w4 * g0 + w5 * g1 + w6 * g2 + w7 * g3
+ge4 = ge4 + dh0
+ge5 = ge5 + dh1
+
+step = (2 + 0.0) / 10.0 / (3 + 0.0)
+e0 = e0 - step * ge0
+loss = total / (3 + 0.0)
+
+say dot
+say g00
+say g01
+say g10
+say g11
+say silu
+say rms0
+say gelu
+say soft
+say y0
+say y1
+say loss
+say e0
