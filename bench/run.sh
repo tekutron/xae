@@ -6,6 +6,9 @@ node --experimental-strip-types bench/compile.mjs
 gcc -O2 -o bench/out/sum-xae bench/out/sum.s bench/readn.c
 gcc -O2 -o bench/out/primes-xae bench/out/primes.s bench/readn.c
 gcc -O2 -o bench/out/fib-xae bench/out/fib.s bench/readn.c
+gcc -O2 -o bench/out/sum-xae-off bench/out/sum-off.s bench/readn.c
+gcc -O2 -o bench/out/primes-xae-off bench/out/primes-off.s bench/readn.c
+gcc -O2 -o bench/out/fib-xae-off bench/out/fib-off.s bench/readn.c
 gcc -O2 -o bench/out/sum-c bench/sum.c
 gcc -O2 -o bench/out/primes-c bench/primes.c
 gcc -O2 -o bench/out/fib-c bench/fib.c
@@ -28,18 +31,21 @@ run() {
 }
 
 run sum 130000000 \
-  -n xae ./bench/out/sum-xae \
+  -n 'xae box on' ./bench/out/sum-xae \
+  -n 'xae box off' ./bench/out/sum-xae-off \
   -n 'c -O2' ./bench/out/sum-c \
   -n 'rust overflow' ./bench/out/sum-rust-ovf \
   -n 'rust no overflow' ./bench/out/sum-rust \
   -n go ./bench/out/sum-go
 run primes 200000 \
-  -n xae ./bench/out/primes-xae \
+  -n 'xae box on' ./bench/out/primes-xae \
+  -n 'xae box off' ./bench/out/primes-xae-off \
   -n 'c -O2' ./bench/out/primes-c \
   -n rust ./bench/out/primes-rust \
   -n go ./bench/out/primes-go
 run fib 32 \
-  -n xae ./bench/out/fib-xae \
+  -n 'xae box on' ./bench/out/fib-xae \
+  -n 'xae box off' ./bench/out/fib-xae-off \
   -n 'c -O2' ./bench/out/fib-c \
   -n rust ./bench/out/fib-rust \
   -n go ./bench/out/fib-go

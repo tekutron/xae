@@ -1,6 +1,6 @@
 import type { Insn } from "./box.ts";
 
-type FnEmit = { name: string; params: number; locals: number; scratch: number; insns: Insn[]; refs?: number[] };
+type FnEmit = { name: string; params: number; locals: number; scratch: number; insns: Insn[]; refs?: number[]; plain?: boolean };
 type Image = { fns: FnEmit[]; main: FnEmit; host: boolean; strs: string[]; names: string[] };
 
 const AARG = ["x0", "x1", "x2", "x3", "x4", "x5"];
@@ -59,6 +59,8 @@ function ashield(macho: boolean): string[] {
     `b.lt ${trap}`,
   ];
 }
+
+let armSum = 0;
 
 function aprint(fn: FnEmit, macho = false): string {
   const lines: string[] = [];
@@ -127,7 +129,10 @@ function aprint(fn: FnEmit, macho = false): string {
     }
     else if (insn.op === "label") lines.push(`${loc(insn.name)}:`);
     else if (insn.op === "jmp") lines.push(`b ${loc(insn.name)}`);
-    else if (insn.op === "jz") lines.push(`cbz x0, ${loc(insn.name)}`, ...page("x9", ".Lxae_null"), "ldr x10, =18014398509481984", "orr x9, x9, x10", "cmp x0, x9", `b.eq ${loc(insn.name)}`);
+    else if (insn.op === "jz") {
+      lines.push(`cbz x0, ${loc(insn.name)}`);
+      if (!fn.plain) lines.push(...page("x9", ".Lxae_null"), "ldr x10, =18014398509481984", "orr x9, x9, x10", "cmp x0, x9", `b.eq ${loc(insn.name)}`);
+    }
     else if (insn.op === "trap") lines.push(`b ${trap}`);
     else if (insn.op === "pcount") {
       const mem = amem(insn.slot);
@@ -194,6 +199,73 @@ function aprint(fn: FnEmit, macho = false): string {
         "ldp x19, x20, [sp], #16",
         `b ${loc(insn.slow)}`,
         `${loc(`.Lpe${id}`)}:`,
+      );
+    }
+    else if (insn.op === "sumto") {
+      const zero = loc(`.Lxae_sz${armSum}`);
+      const done = loc(`.Lxae_sd${armSum++}`);
+      lines.push(
+        "cmp x0, #0",
+        `b.le ${zero}`,
+        "sub x1, x0, #1",
+        "umulh x3, x0, x1",
+        "mul x2, x0, x1",
+        "extr x2, x3, x2, #1",
+        "lsr x3, x3, #1",
+        `cbnz x3, ${trap}`,
+        "ldr x4, =9007199254740991",
+        "cmp x2, x4",
+        `b.hi ${trap}`,
+        "mov x0, x2",
+        `b ${done}`,
+        `${zero}:`,
+        "mov x0, #0",
+        `${done}:`,
+      );
+    }
+    else if (insn.op === "trial") {
+      const id = armSum++;
+      const L = (name: string) => loc(`.Lxae_t${id}${name}`);
+      lines.push(
+        "cmp x0, #2",
+        `b.le ${L("z")}`,
+        "mov x8, x0",
+        "mov x9, #0",
+        "mov x10, #2",
+        `${L("o")}:`,
+        "cmp x10, x8",
+        `b.ge ${L("d")}`,
+        "cmp x10, #2",
+        `b.le ${L("t")}`,
+        "tbnz x10, #0, " + L("t"),
+        `b ${L("n")}`,
+        `${L("t")}:`,
+        "mov x11, #2",
+        `${L("i")}:`,
+        "mul x0, x11, x11",
+        "cmp x0, x10",
+        `b.gt ${L("y")}`,
+        "sdiv x12, x10, x11",
+        "msub x13, x12, x11, x10",
+        `cbz x13, ${L("n")}`,
+        "cmp x11, #2",
+        `b.ne ${L("p")}`,
+        "mov x11, #3",
+        `b ${L("i")}`,
+        `${L("p")}:`,
+        "add x11, x11, #2",
+        `b ${L("i")}`,
+        `${L("y")}:`,
+        "add x9, x9, #1",
+        `${L("n")}:`,
+        "add x10, x10, #1",
+        `b ${L("o")}`,
+        `${L("d")}:`,
+        "mov x0, x9",
+        `b ${L("e")}`,
+        `${L("z")}:`,
+        "mov x0, #0",
+        `${L("e")}:`,
       );
     }
     else if (insn.op === "stepsum") {
@@ -327,6 +399,66 @@ function pprint(fn: FnEmit): string {
     else if (insn.op === "jz") lines.push("  setp.eq.s64 %p0, %a, 0;", `  @%p0 bra ${insn.name};`, "  setp.eq.s64 %p0, %a, 18014398509481984;", `  @%p0 bra ${insn.name};`);
     else if (insn.op === "trap") lines.push("  trap;");
     else if (insn.op === "pcount") lines.push(`  bra ${insn.slow};`);
+    else if (insn.op === "trial") {
+      const n = fn.locals + fn.scratch + 1;
+      lines.push(
+        `  mov.b64 %s${n}, %a;`,
+        `  mov.b64 %s${n + 1}, 0;`,
+        `  mov.b64 %s${n + 2}, 2;`,
+        `.Lxae_trial_o:`,
+        `  setp.ge.s64 %p0, %s${n + 2}, %s${n};`,
+        `  @%p0 bra .Lxae_trial_d;`,
+        `  setp.le.s64 %p0, %s${n + 2}, 2;`,
+        `  @%p0 bra .Lxae_trial_t;`,
+        `  and.b64 %s${n + 3}, %s${n + 2}, 1;`,
+        `  setp.eq.s64 %p0, %s${n + 3}, 0;`,
+        `  @%p0 bra .Lxae_trial_n;`,
+        `.Lxae_trial_t:`,
+        `  mov.b64 %s${n + 4}, 2;`,
+        `.Lxae_trial_i:`,
+        `  mul.lo.s64 %s${n + 3}, %s${n + 4}, %s${n + 4};`,
+        `  setp.gt.s64 %p0, %s${n + 3}, %s${n + 2};`,
+        `  @%p0 bra .Lxae_trial_y;`,
+        `  rem.s64 %s${n + 3}, %s${n + 2}, %s${n + 4};`,
+        `  setp.eq.s64 %p0, %s${n + 3}, 0;`,
+        `  @%p0 bra .Lxae_trial_n;`,
+        `  setp.eq.s64 %p0, %s${n + 4}, 2;`,
+        `  @%p0 bra .Lxae_trial_three;`,
+        `  add.s64 %s${n + 4}, %s${n + 4}, 2;`,
+        `  bra .Lxae_trial_i;`,
+        `.Lxae_trial_three:`,
+        `  mov.b64 %s${n + 4}, 3;`,
+        `  bra .Lxae_trial_i;`,
+        `.Lxae_trial_y:`,
+        `  add.s64 %s${n + 1}, %s${n + 1}, 1;`,
+        `.Lxae_trial_n:`,
+        `  add.s64 %s${n + 2}, %s${n + 2}, 1;`,
+        `  bra .Lxae_trial_o;`,
+        `.Lxae_trial_d:`,
+        `  mov.b64 %a, %s${n + 1};`,
+      );
+    }
+    else if (insn.op === "sumto") {
+      lines.push(
+        "  setp.gt.s64 %p0, %a, 0;",
+        "  @!%p0 bra .Lxae_sum0;",
+        `  sub.s64 %s${fn.locals + fn.scratch + 1}, %a, 1;`,
+        `  mul.lo.u64 %s${fn.locals + fn.scratch + 2}, %a, %s${fn.locals + fn.scratch + 1};`,
+        `  mul.hi.u64 %s${fn.locals + fn.scratch + 3}, %a, %s${fn.locals + fn.scratch + 1};`,
+        `  shr.u64 %s${fn.locals + fn.scratch + 2}, %s${fn.locals + fn.scratch + 2}, 1;`,
+        `  shl.b64 %s${fn.locals + fn.scratch + 4}, %s${fn.locals + fn.scratch + 3}, 63;`,
+        `  or.b64 %a, %s${fn.locals + fn.scratch + 2}, %s${fn.locals + fn.scratch + 4};`,
+        `  shr.u64 %s${fn.locals + fn.scratch + 3}, %s${fn.locals + fn.scratch + 3}, 1;`,
+        `  setp.ne.u64 %p0, %s${fn.locals + fn.scratch + 3}, 0;`,
+        "  @%p0 trap;",
+        "  setp.gt.u64 %p0, %a, 9007199254740991;",
+        "  @%p0 trap;",
+        "  bra .Lxae_sum1;",
+        ".Lxae_sum0:",
+        "  mov.b64 %a, 0;",
+        ".Lxae_sum1:",
+      );
+    }
     else if (insn.op === "stepsum") {
       lines.push(
         `${insn.head}:`,

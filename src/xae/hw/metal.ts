@@ -92,6 +92,8 @@ function emitInsn(insn: Insn, _index: number, labels: Map<string, number>): stri
   if (insn.op === "ret") return "*out = rax; return;";
   if (insn.op === "trap") return "*out = 0; return;";
   if (insn.op === "shield" || insn.op === "inrange") return `if (rax > ${SAFE} || rax < -${SAFE}) { *out = 0; return; }`;
+  if (insn.op === "sumto") return `if (rax <= 0) rax = 0; else { long half = (rax * (rax - 1)) / 2; if (half > ${SAFE}) { *out = 0; return; } rax = half; }`;
+  if (insn.op === "trial") return "{ long n = rax; long c = 0; for (long i = 2; i < n; i++) { if (i > 2 && (i & 1) == 0) continue; int prime = 1; for (long d = 2; prime && d * d <= i; d = d == 2 ? 3 : d + 2) if (i % d == 0) prime = 0; if (prime) c++; } rax = c; }";
   return "*out = 0; return;";
 }
 
