@@ -57,7 +57,7 @@ console.log(compileMachine(src, { box: false, target: "x64" }).ok);
 
 `box` defaults to on. `box: false` skips the predictor and emits the ordinary program. There is no command-line `--target` flag. Pass `target: "aarch64-macos"` to `compileMachine`.
 
-Link a program that uses text, vectors, records, or `guard` with `src/xae/hw/heap.c`. An integer-only program must not refer to `xaert_` and links without that file.
+Link a program that uses text, vectors, records, or `guard` with the assembly from `src/xae/hw/runtime.xae`. `runtimeAsm` in `src/xae/hw/runtime.ts` compiles that file and adds the machine helpers. An integer-only program must not refer to `xaert_` and links without the runtime. There is no C heap file.
 
 ## Repo map
 

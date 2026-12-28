@@ -1,0 +1,20 @@
+gemm(a, b, rows, inner, cols) {
+  out = []
+  i = 0
+  while i < rows {
+    j = 0
+    while j < cols {
+      sum = 0
+      k = 0
+      while k < inner {
+        sum = sum + a[i * inner + k] * b[k * cols + j]
+        k = k + 1
+      }
+      push(out, sum)
+      j = j + 1
+    }
+    i = i + 1
+  }
+  out
+}
+say gemm([1, 2, 3, 4], [5, 6, 7, 8], 2, 2, 2)

@@ -1,0 +1,48 @@
+weight_bytes(params, kind) {
+  if kind == 1 {
+    return params * 2
+  }
+  if kind == 2 {
+    return params * 34 / 32
+  }
+  params * 18 / 32
+}
+
+fits(params, kind, limit) {
+  weight_bytes(params, kind) <= limit
+}
+
+choose_kind(ram, params) {
+  budget = ram / 2
+  if fits(params, 1, budget) {
+    return 1
+  }
+  if fits(params, 2, budget) {
+    return 2
+  }
+  if fits(params, 3, budget) {
+    return 3
+  }
+  if fits(params, 1, ram) {
+    return 1
+  }
+  if fits(params, 2, ram) {
+    return 2
+  }
+  if fits(params, 3, ram) {
+    return 3
+  }
+  3
+}
+
+choose_strategy(ram, params) {
+  kind = choose_kind(ram, params)
+  size = weight_bytes(params, kind)
+  if size <= ram / 2 {
+    return 1
+  }
+  if size <= ram {
+    return 2
+  }
+  3
+}

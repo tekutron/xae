@@ -83,6 +83,30 @@ export type Trace = {
 
 class SubsetError extends Error {}
 
+/** Set only while compiling the Xae runtime. Raw addresses skip the 53-bit shield. */
+let runtimeMode = false;
+
+const RUNTIME_CALLS: Record<string, number> = {
+  sys_ram: 0,
+  sys_page: 0,
+  sys_state: 0,
+  sys_map: 1,
+  sys_commit: 2,
+  ld64: 1,
+  st64: 2,
+  ld8: 1,
+  st8: 2,
+  sys_out: 2,
+  sys_err: 2,
+  sys_quit: 1,
+  sys_pid: 0,
+  sys_flush: 0,
+  band: 2,
+  bor: 2,
+  shr: 2,
+  shl: 2,
+};
+
 const HOST_SYMBOL: Record<string, { symbol: string; arity: number }> = {
   mem: { symbol: "xaert_mem", arity: 1 },
   syscall: { symbol: "xaert_syscall", arity: 1 },
@@ -124,6 +148,10 @@ function exprOf(expr: Expr): HwExpr {
     return { k: "bin", op, l: exprOf(expr.left), r: exprOf(expr.right) };
   }
   if (expr.type === "call" && expr.callee.type === "ident") {
+    if (runtimeMode && RUNTIME_CALLS[expr.callee.name] !== undefined) {
+      if (expr.args.length !== RUNTIME_CALLS[expr.callee.name]) fail(`${expr.callee.name} expects ${RUNTIME_CALLS[expr.callee.name]} arguments`);
+      return { k: "call", name: `xae_${expr.callee.name}`, args: expr.args.map(exprOf) };
+    }
     const host = HOST_SYMBOL[expr.callee.name];
     if (host) {
       const need = HOST_CALLS[expr.callee.name];
@@ -190,6 +218,11 @@ function lowerProgram(source: string): HwProg {
   if (gap) fail(gap);
   for (const [name, spec] of Object.entries(HOST_SYMBOL)) {
     if (openPermits.has(HOST_CALLS[name])) fns.push({ name: spec.symbol, params: Array.from({ length: spec.arity }, (_, i) => `h${i}`), body: [], extern: true });
+  }
+  if (runtimeMode) {
+    for (const [name, arity] of Object.entries(RUNTIME_CALLS)) {
+      fns.push({ name: `xae_${name}`, params: Array.from({ length: arity }, (_, i) => `h${i}`), body: [], extern: true });
+    }
   }
   for (const stmt of ast) {
     if (stmt.type === "permit" && stmt.name === "foreign") foreign = true;
@@ -512,11 +545,14 @@ function retainInsns(): Insn[] {
 function callRuntime(name: string, args: { expr: HwExpr; raw: boolean }[], ctx: Ctx): Insn[] {
   const parts: Insn[] = [];
   const saved: number[] = [];
-  args.forEach((arg, i) => {
+  args.forEach((arg) => {
     parts.push(...lowerExpr(arg.expr, ctx));
     const slot = alloc(ctx);
     saved.push(slot);
-    parts.push({ op: "store", slot, ...(arg.raw ? { ref: true } : {}) }, { op: "load", slot }, { op: "arg", i, ...(arg.raw ? { raw: true } : {}) });
+    parts.push({ op: "store", slot, ...(arg.raw ? { ref: true } : {}) });
+  });
+  args.forEach((arg, i) => {
+    parts.push({ op: "load", slot: saved[i] }, { op: "arg", i, ...(arg.raw ? { raw: true } : {}) });
   });
   ctx.scratch -= saved.length;
   parts.push({ op: "call", name, n: args.length, foreign: true });
@@ -530,7 +566,10 @@ function runtime(name: string, args: Insn[][], raws: boolean[], ctx: Ctx): Insn[
     parts.push(...seq);
     const slot = alloc(ctx);
     saved.push(slot);
-    parts.push({ op: "store", slot, ...(raws[i] ? { ref: true } : {}) }, { op: "load", slot }, { op: "arg", i, ...(raws[i] ? { raw: true } : {}) });
+    parts.push({ op: "store", slot, ...(raws[i] ? { ref: true } : {}) });
+  });
+  raws.forEach((raw, i) => {
+    parts.push({ op: "load", slot: saved[i] }, { op: "arg", i, ...(raw ? { raw: true } : {}) });
   });
   ctx.scratch -= saved.length;
   parts.push({ op: "call", name, n: args.length, foreign: true });
@@ -613,13 +652,15 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     for (const [i, arg] of expr.args.entries()) {
       const raw = rawValue(arg, ctx);
       const checked = raw || trust;
-      if (arg.k === "name") parts.push({ op: "argslot", i, slot: lookupSlot(ctx, arg.name), ...(checked ? { raw: true } : {}) });
-      else {
-        parts.push(...lowerExpr(arg, ctx));
-        const slot = alloc(ctx);
-        saved.push(slot);
-        parts.push({ op: "store", slot, ...(raw ? { ref: true } : trust ? { proven: true } : {}) }, { op: "load", slot }, { op: "arg", i, ...(checked ? { raw: true } : {}) });
-      }
+      parts.push(...(arg.k === "name" ? [{ op: "load" as const, slot: lookupSlot(ctx, arg.name) }] : lowerExpr(arg, ctx)));
+      const slot = alloc(ctx);
+      saved.push(slot);
+      parts.push({ op: "store", slot, ...(raw ? { ref: true } : trust ? { proven: true } : {}) });
+    }
+    for (const [i, arg] of expr.args.entries()) {
+      const raw = rawValue(arg, ctx);
+      const checked = raw || trust;
+      parts.push({ op: "load", slot: saved[i] }, { op: "arg", i, ...(checked ? { raw: true } : {}) });
     }
     ctx.scratch -= saved.length;
     parts.push({ op: "call", name: expr.name, n: expr.args.length, foreign: fn.extern === true });
@@ -1103,7 +1144,7 @@ function frame(locals: number, scratch: number): number {
   return Math.max(8, (bytes + 15) & ~15);
 }
 
-type FnEmit = { name: string; params: number; locals: number; scratch: number; insns: Insn[]; refs: number[]; plain?: boolean };
+type FnEmit = { name: string; params: number; locals: number; scratch: number; insns: Insn[]; refs: number[]; plain?: boolean; raw?: boolean };
 
 function touchesData(list: HwStmt[]): boolean {
   const note = (expr: HwExpr): boolean => {
@@ -1259,7 +1300,7 @@ function select(prog: HwProg, box: boolean, bag?: SurveyBag, oracle: Oracle = ma
       }
     }
     const refs = params.flatMap((param, i) => (kinds.get(param) === "any" ? [i] : []));
-    return { name, params: params.length, locals: frameLocals, scratch: ctx.scratchHigh, insns: chosen, refs, plain };
+    return { name, params: params.length, locals: frameLocals, scratch: ctx.scratchHigh, insns: chosen, refs, plain, raw: runtimeMode };
   };
   return {
     fns: prog.fns.filter((fn) => !fn.extern).map((fn) => one(fn.name, fn.params, fn.body)),
@@ -1310,16 +1351,16 @@ function slotMem(slot: number): string {
 
 const SETCC: Record<string, string> = { lt: "setl", le: "setle", gt: "setg", ge: "setge", eq: "sete", ne: "setne" };
 
-function printInsns(insns: Insn[], params: number, mem: (slot: number) => string, reg: (slot: number) => string | null, temp: (i: number) => string, leaf: boolean, hoist: boolean, refs: number[], plain: boolean): string[] {
+function printInsns(insns: Insn[], params: number, mem: (slot: number) => string, reg: (slot: number) => string | null, temp: (i: number) => string, leaf: boolean, hoist: boolean, refs: number[], plain: boolean, raw = false): string[] {
   const lines: string[] = [];
-  const shield = hoist ? SHIELD_REG : SHIELD_MEM;
+  const shield = raw ? [] : hoist ? SHIELD_REG : SHIELD_MEM;
   const spilled = new Set<number>();
   const source = (slot: number) => (spilled.has(slot) ? mem(slot) : reg(slot) ?? mem(slot));
   const dynShield = () => {
     const skip = `.Lxae_ref${refLabels++}`;
     lines.push("movq %rax, %r9", "sarq $54, %r9", "cmpq $1, %r9", `je ${skip}`, ...shield, `${skip}:`);
   };
-  if (hoist) lines.push("movabsq $9007199254740991, %r10", "movabsq $-9007199254740991, %r11");
+  if (hoist && !raw) lines.push("movabsq $9007199254740991, %r10", "movabsq $-9007199254740991, %r11");
   for (let i = 0; i < params; i++) {
     const dest = reg(i);
     if (dest && dest !== ARG[i] && !refs.includes(i)) lines.push(`movq ${ARG[i]}, %rax`, ...shield, `movq %rax, ${dest}`);
@@ -1386,7 +1427,7 @@ function printInsns(insns: Insn[], params: number, mem: (slot: number) => string
     else if (insn.op === "call") {
       if (insn.direct) lines.push("movq %rax, %rdi");
       else for (let i = 0; i < insn.n; i++) lines.push(`movq ${temp(i)}, ${ARG[i]}`);
-      lines.push(insn.foreign ? `call ${insn.name}` : `call xae_${insn.name}`);
+      lines.push(insn.foreign || insn.name.startsWith("xaert_") ? `call ${insn.name}` : `call xae_${insn.name}`);
     }
     else if (insn.op === "say") {
       if (insn.ref || insn.dyn) lines.push("movq %rax, %rdi", "call xaert_say");
@@ -1599,7 +1640,7 @@ function printInsns(insns: Insn[], params: number, mem: (slot: number) => string
 const PIN = ["%rbx", "%r12", "%r13", "%r14", "%r15"];
 
 function printLeafAddi(fn: FnEmit): string | null {
-  if (fn.name === "main" || fn.params !== 1 || fn.insns.length !== 3) return null;
+  if (fn.raw || fn.name === "main" || fn.params !== 1 || fn.insns.length !== 3) return null;
   const [load, add, ret] = fn.insns;
   if (load.op !== "load" || load.slot !== 0 || add.op !== "addi" || !imm32(add.value) || ret.op !== "ret" || ret.proven) return null;
   return `.globl xae_${fn.name}\nxae_${fn.name}:\n  movq %rdi, %rax\n  addq $${add.value}, %rax\n  jo xae_overflow\n  cmpq .Lxae_hi(%rip), %rax\n  jg xae_overflow\n  cmpq .Lxae_lo(%rip), %rax\n  jl xae_overflow\n  ret`;
@@ -1622,8 +1663,8 @@ function printFn(fn: FnEmit): string {
     const reg = (slot: number) => (slot < fn.params ? ARG[slot] : null);
     const bytes = frame(fn.locals, fn.scratch + (calls ? 6 : 0));
     const temp = (i: number) => (leaf ? mem(fn.locals + fn.scratch + i) : slotMem(fn.locals + fn.scratch + i));
-    const name = fn.name === "main" ? "main" : `xae_${fn.name}`;
-    const body = printInsns(fn.insns, fn.params, mem, reg, temp, leaf, false, fn.refs, fn.plain === true);
+    const name = fn.name === "main" ? "main" : fn.name.startsWith("xaert_") ? fn.name : `xae_${fn.name}`;
+    const body = printInsns(fn.insns, fn.params, mem, reg, temp, leaf, false, fn.refs, fn.plain === true, fn.raw === true);
     const glob = fn.name === "main" ? [] : [`.globl ${name}`];
     const open = leaf ? [`${name}:`] : [`${name}:`, "  pushq %rbp", "  movq %rsp, %rbp", `  subq $${bytes}, %rsp`];
     return [...glob, ...open, ...body.map((line) => (line.endsWith(":") ? line : `  ${line}`))].join("\n");
@@ -1650,8 +1691,8 @@ function printFn(fn: FnEmit): string {
   }
   const slim = calls && !needsTemps && fn.refs.length === 0 && [...touched].every((slot) => pinReg.has(slot));
   const temp = (i: number) => (leaf ? mem(fn.locals + fn.scratch + i) : slotMem(fn.locals + fn.scratch + i));
-  const name = fn.name === "main" ? "main" : `xae_${fn.name}`;
-  const body = printInsns(fn.insns, fn.params, mem, reg, temp, leaf, hoist, fn.refs, fn.plain === true);
+  const name = fn.name === "main" ? "main" : fn.name.startsWith("xaert_") ? fn.name : `xae_${fn.name}`;
+  const body = printInsns(fn.insns, fn.params, mem, reg, temp, leaf, hoist, fn.refs, fn.plain === true, fn.raw === true);
   const glob = fn.name === "main" ? [] : [`.globl ${name}`];
   const slimPad = slim && pins.length % 2 === 0 ? 8 : 0;
   const open = [
@@ -1716,8 +1757,9 @@ export function assemble(selected: { fns: FnEmit[]; main: FnEmit; host: boolean;
   ].join("\n");
 }
 
-export function compileMachine(source: string, opts?: { box?: boolean; predict?: Oracle; target?: HwTarget }): { ok: true; asm: string; trace: Trace[]; insns: number } | { ok: false; reason: string } {
+export function compileMachine(source: string, opts?: { box?: boolean; predict?: Oracle; target?: HwTarget; runtime?: boolean }): { ok: true; asm: string; trace: Trace[]; insns: number } | { ok: false; reason: string } {
   try {
+    runtimeMode = opts?.runtime === true;
     const prog = lowerProgram(source);
     const selected = select(prog, opts?.box !== false, undefined, opts?.predict ?? magicBoxPredict);
     const metalFns = [...selected.fns, ...(selected.host ? [selected.main] : [])].map((fn) => ({ name: fn.name, params: fn.params, insns: fn.insns }));

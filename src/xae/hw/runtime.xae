@@ -1,0 +1,879 @@
+permit memory
+permit syscall
+permit libsystem
+
+die(code) {
+  sys_err(code, 0)
+  sys_quit(1)
+  0
+}
+
+fail_text(addr, n) {
+  sys_err(addr, n)
+  sys_quit(1)
+  0
+}
+
+is_ref(v) {
+  shr(v, 54) == 1
+}
+
+raw_of(v) {
+  v - shl(1, 54)
+}
+
+tag_of(p) {
+  p + shl(1, 54)
+}
+
+st_base() {
+  sys_state()
+}
+
+ensure() {
+  if ld64(st_base()) != 0 {
+    return 0
+  }
+  page = sys_page()
+  ram = sys_ram()
+  if page < 1 {
+    sys_quit(1)
+  }
+  if ram < page * 2 {
+    sys_quit(1)
+  }
+  cap = ram / 4
+  cap = cap - band(cap, page - 1)
+  if cap < page {
+    sys_quit(1)
+  }
+  map = sys_map(cap)
+  if map == 0 - 1 {
+    sys_quit(1)
+  }
+  st64(st_base(), map)
+  st64(st_base() + 8, cap)
+  st64(st_base() + 16, 0)
+  st64(st_base() + 24, 0)
+  st64(st_base() + 32, 0)
+  0
+}
+
+commit_to(need) {
+  ensure()
+  cap = ld64(st_base() + 8)
+  if need > cap {
+    sys_quit(1)
+  }
+  have = ld64(st_base() + 16)
+  if need <= have {
+    return 0
+  }
+  page = sys_page()
+  next = need + page - 1
+  next = next - band(next, page - 1)
+  if next > cap {
+    next = cap
+  }
+  if next < need {
+    sys_quit(1)
+  }
+  heap = ld64(st_base())
+  sys_commit(heap + have, next - have)
+  st64(st_base() + 16, next)
+  0
+}
+
+in_heap(p) {
+  heap = ld64(st_base())
+  if heap == 0 {
+    return 0
+  }
+  have = ld64(st_base() + 16)
+  if have <= 16 {
+    return 0
+  }
+  if p < heap + 16 {
+    return 0
+  }
+  if p >= heap + have {
+    return 0
+  }
+  1
+}
+
+bump(bytes) {
+  ensure()
+  n = 16 + bytes + 7
+  n = n - band(n, 7)
+  link = ld64(st_base() + 32)
+  prev = 0
+  while link != 0 {
+    if ld64(link + 8) == n {
+      nxt = ld64(link)
+      if prev == 0 {
+        st64(st_base() + 32, nxt)
+      } else {
+        st64(prev, nxt)
+      }
+      st64(link, 1)
+      st64(link + 8, n)
+      return link + 16
+    }
+    prev = link
+    link = ld64(link)
+  }
+  used = ld64(st_base() + 24)
+  commit_to(used + n)
+  heap = ld64(st_base())
+  p = heap + used
+  st64(st_base() + 24, used + n)
+  st64(p, 1)
+  st64(p + 8, n)
+  p + 16
+}
+
+recycle(h) {
+  pre = h - 16
+  n = ld64(pre + 8)
+  st64(pre, ld64(st_base() + 32))
+  st64(pre + 8, n)
+  st64(st_base() + 32, pre)
+  0
+}
+
+release(v) {
+  if is_ref(v) == 0 {
+    return 0
+  }
+  h = raw_of(v)
+  if in_heap(h) == 0 {
+    return 0
+  }
+  pre = h - 16
+  rc = ld64(pre) - 1
+  st64(pre, rc)
+  if rc > 0 {
+    return 0
+  }
+  kind = ld64(h)
+  n = ld64(h + 8)
+  if kind == 3 {
+    i = 0
+    while i < n {
+      release(ld64(h + 16 + i * 16 + 8))
+      i = i + 1
+    }
+  }
+  if kind == 4 {
+    i = 0
+    while i < n {
+      release(ld64(h + 16 + i * 8))
+      i = i + 1
+    }
+  }
+  recycle(h)
+  0
+}
+
+xaert_retain(v) {
+  if is_ref(v) == 0 {
+    return v
+  }
+  h = raw_of(v)
+  if in_heap(h) == 0 {
+    return v
+  }
+  pre = h - 16
+  st64(pre, ld64(pre) + 1)
+  v
+}
+
+xaert_drop(v) {
+  release(v)
+  0
+}
+
+fitv(v) {
+  if v > 9007199254740991 {
+    sys_quit(1)
+  }
+  if v < 0 - 9007199254740991 {
+    sys_quit(1)
+  }
+  v
+}
+
+slot_at(i, n) {
+  if i < 0 {
+    i = i + n
+  }
+  if i < 0 {
+    sys_quit(1)
+  }
+  if i >= n {
+    sys_quit(1)
+  }
+  i
+}
+
+xaert_len(v) {
+  if is_ref(v) == 0 {
+    sys_quit(1)
+  }
+  h = raw_of(v)
+  kind = ld64(h)
+  if kind != 1 {
+    if kind != 2 {
+      if kind != 4 {
+        sys_quit(1)
+      }
+    }
+  }
+  ld64(h + 8)
+}
+
+seqlen(b) {
+  if b < 128 {
+    return 1
+  }
+  if band(b, 224) == 192 {
+    return 2
+  }
+  if band(b, 240) == 224 {
+    return 3
+  }
+  4
+}
+
+xaert_index(obj, i) {
+  if is_ref(obj) == 0 {
+    sys_quit(1)
+  }
+  h = raw_of(obj)
+  kind = ld64(h)
+  n = ld64(h + 8)
+  if kind == 2 {
+    s = slot_at(i, n)
+    return ld64(h + 16 + s * 8)
+  }
+  if kind == 4 {
+    s = slot_at(i, n)
+    return ld64(h + 16 + s * 8)
+  }
+  if kind == 1 {
+    s = slot_at(i, n)
+    p = h + 16
+    k = 0
+    while k < s {
+      p = p + seqlen(ld8(p))
+      k = k + 1
+    }
+    len = seqlen(ld8(p))
+    one = bump(16 + len + 1)
+    st64(one, 1)
+    st64(one + 8, 1)
+    k = 0
+    while k < len {
+      st8(one + 16 + k, ld8(p + k))
+      k = k + 1
+    }
+    st8(one + 16 + len, 0)
+    return tag_of(one)
+  }
+  sys_quit(1)
+  0
+}
+
+xaert_set_index(obj, i, value) {
+  if is_ref(obj) == 0 {
+    sys_quit(1)
+  }
+  h = raw_of(obj)
+  kind = ld64(h)
+  n = ld64(h + 8)
+  if kind == 4 {
+    s = slot_at(i, n)
+    next = value
+    if is_ref(value) == 0 {
+      next = fitv(value)
+    }
+    release(ld64(h + 16 + s * 8))
+    st64(h + 16 + s * 8, xaert_retain(next))
+    return 0
+  }
+  if kind != 2 {
+    sys_quit(1)
+  }
+  if is_ref(value) {
+    sys_quit(1)
+  }
+  s = slot_at(i, n)
+  st64(h + 16 + s * 8, fitv(value))
+  0
+}
+
+xaert_list_new(n) {
+  if n < 0 {
+    sys_quit(1)
+  }
+  if n > 100000 {
+    sys_quit(1)
+  }
+  h = bump(16 + n * 8)
+  st64(h, 4)
+  st64(h + 8, n)
+  i = 0
+  while i < n {
+    st64(h + 16 + i * 8, 0)
+    i = i + 1
+  }
+  tag_of(h)
+}
+
+xaert_list_set(obj, i, value) {
+  h = raw_of(obj)
+  n = ld64(h + 8)
+  if i < 0 {
+    sys_quit(1)
+  }
+  if i >= n {
+    sys_quit(1)
+  }
+  next = value
+  if is_ref(value) == 0 {
+    next = fitv(value)
+  }
+  release(ld64(h + 16 + i * 8))
+  st64(h + 16 + i * 8, next)
+  obj
+}
+
+xaert_vec_new(n) {
+  if n < 0 {
+    sys_quit(1)
+  }
+  if n > 100000 {
+    sys_quit(1)
+  }
+  h = bump(16 + n * 8)
+  st64(h, 2)
+  st64(h + 8, n)
+  i = 0
+  while i < n {
+    st64(h + 16 + i * 8, 0)
+    i = i + 1
+  }
+  tag_of(h)
+}
+
+xaert_vec_set(obj, i, value) {
+  h = raw_of(obj)
+  if ld64(h) != 2 {
+    sys_quit(1)
+  }
+  if is_ref(value) {
+    sys_quit(1)
+  }
+  n = ld64(h + 8)
+  if i < 0 {
+    sys_quit(1)
+  }
+  if i >= n {
+    sys_quit(1)
+  }
+  st64(h + 16 + i * 8, fitv(value))
+  obj
+}
+
+xaert_seal_new(n) {
+  if n < 0 {
+    sys_quit(1)
+  }
+  if n > 256 {
+    sys_quit(1)
+  }
+  h = bump(16 + n * 16)
+  st64(h, 3)
+  st64(h + 8, n)
+  tag_of(h)
+}
+
+xaert_seal_put(obj, i, name, value) {
+  h = raw_of(obj)
+  n = ld64(h + 8)
+  if i < 0 {
+    sys_quit(1)
+  }
+  if i >= n {
+    sys_quit(1)
+  }
+  release(ld64(h + 16 + i * 16 + 8))
+  st64(h + 16 + i * 16, name)
+  st64(h + 16 + i * 16 + 8, xaert_retain(value))
+  obj
+}
+
+same_name(a, b) {
+  i = 0
+  while ld8(a + i) == ld8(b + i) {
+    if ld8(a + i) == 0 {
+      return 1
+    }
+    i = i + 1
+  }
+  0
+}
+
+xaert_field(obj, name) {
+  if is_ref(obj) == 0 {
+    sys_quit(1)
+  }
+  h = raw_of(obj)
+  if ld64(h) != 3 {
+    sys_quit(1)
+  }
+  n = ld64(h + 8)
+  i = 0
+  while i < n {
+    if same_name(ld64(h + 16 + i * 16), name) {
+      return ld64(h + 16 + i * 16 + 8)
+    }
+    i = i + 1
+  }
+  sys_quit(1)
+  0
+}
+
+xaert_set_field(obj, name, value) {
+  if is_ref(obj) == 0 {
+    sys_quit(1)
+  }
+  h = raw_of(obj)
+  if ld64(h) != 3 {
+    sys_quit(1)
+  }
+  n = ld64(h + 8)
+  i = 0
+  while i < n {
+    if same_name(ld64(h + 16 + i * 16), name) {
+      release(ld64(h + 16 + i * 16 + 8))
+      st64(h + 16 + i * 16 + 8, xaert_retain(value))
+      return 0
+    }
+    i = i + 1
+  }
+  sys_quit(1)
+  0
+}
+
+buf() {
+  st_base() + 64
+}
+
+put_at(at, b) {
+  st8(buf() + at, b)
+  at + 1
+}
+
+write_int(at, v) {
+  if v < 0 {
+    at = put_at(at, 45)
+    v = 0 - v
+  }
+  if v == 0 {
+    return put_at(at, 48)
+  }
+  start = at
+  while v > 0 {
+    at = put_at(at, 48 + (v % 10))
+    v = v / 10
+  }
+  lo = start
+  hi = at - 1
+  while lo < hi {
+    tmp = ld8(buf() + lo)
+    st8(buf() + lo, ld8(buf() + hi))
+    st8(buf() + hi, tmp)
+    lo = lo + 1
+    hi = hi - 1
+  }
+  at
+}
+
+write_bytes(at, p) {
+  while ld8(p) != 0 {
+    at = put_at(at, ld8(p))
+    p = p + 1
+  }
+  at
+}
+
+show_at(v, nested, at) {
+  if is_ref(v) == 0 {
+    return write_int(at, v)
+  }
+  h = raw_of(v)
+  kind = ld64(h)
+  n = ld64(h + 8)
+  if kind == 5 {
+    at = put_at(at, 110)
+    at = put_at(at, 117)
+    at = put_at(at, 108)
+    return put_at(at, 108)
+  }
+  if kind == 1 {
+    if nested {
+      at = put_at(at, 34)
+    }
+    at = write_bytes(at, h + 16)
+    if nested {
+      at = put_at(at, 34)
+    }
+    return at
+  }
+  if kind == 2 {
+    at = put_at(at, 118)
+    at = put_at(at, 101)
+    at = put_at(at, 99)
+    at = put_at(at, 32)
+    at = put_at(at, 91)
+    i = 0
+    while i < n {
+      if i > 0 {
+        at = put_at(at, 44)
+        at = put_at(at, 32)
+      }
+      at = write_int(at, ld64(h + 16 + i * 8))
+      i = i + 1
+    }
+    return put_at(at, 93)
+  }
+  if kind == 4 {
+    at = put_at(at, 91)
+    i = 0
+    while i < n {
+      if i > 0 {
+        at = put_at(at, 44)
+        at = put_at(at, 32)
+      }
+      at = show_at(ld64(h + 16 + i * 8), 1, at)
+      i = i + 1
+    }
+    return put_at(at, 93)
+  }
+  if kind == 3 {
+    at = put_at(at, 115)
+    at = put_at(at, 101)
+    at = put_at(at, 97)
+    at = put_at(at, 108)
+    at = put_at(at, 32)
+    at = put_at(at, 123)
+    i = 0
+    while i < n {
+      if i > 0 {
+        at = put_at(at, 44)
+        at = put_at(at, 32)
+      }
+      at = write_bytes(at, ld64(h + 16 + i * 16))
+      at = put_at(at, 58)
+      at = put_at(at, 32)
+      at = show_at(ld64(h + 16 + i * 16 + 8), 1, at)
+      i = i + 1
+    }
+    return put_at(at, 125)
+  }
+  sys_quit(1)
+  at
+}
+
+xaert_say(v) {
+  sys_flush()
+  n = show_at(v, 0, 0)
+  st8(buf() + n, 10)
+  sys_out(buf(), n + 1)
+  0
+}
+
+xaert_fail(v) {
+  sys_flush()
+  n = show_at(v, 0, 0)
+  st8(buf() + n, 10)
+  sys_err(buf(), n + 1)
+  sys_quit(1)
+  0
+}
+
+bytes_of(v) {
+  h = raw_of(v)
+  p = h + 16
+  n = 0
+  while ld8(p + n) != 0 {
+    n = n + 1
+  }
+  n
+}
+
+fresh_copy(src, nbytes, points) {
+  h = bump(16 + nbytes + 1)
+  st64(h, 1)
+  st64(h + 8, points)
+  i = 0
+  while i < nbytes {
+    st8(h + 16 + i, ld8(src + i))
+    i = i + 1
+  }
+  st8(h + 16 + nbytes, 0)
+  tag_of(h)
+}
+
+points_of(p, nbytes) {
+  i = 0
+  c = 0
+  while i < nbytes {
+    i = i + seqlen(ld8(p + i))
+    c = c + 1
+  }
+  c
+}
+
+xaert_concat(a, b) {
+  left = buf() + 5000
+  right = buf() + 5500
+  both = buf() + 6000
+  na = show_at_to(a, left)
+  nb = show_at_to(b, right)
+  i = 0
+  while i < na {
+    st8(both + i, ld8(left + i))
+    i = i + 1
+  }
+  j = 0
+  while j < nb {
+    st8(both + na + j, ld8(right + j))
+    j = j + 1
+  }
+  st8(both + na + nb, 0)
+  fresh_copy(both, na + nb, points_of(both, na + nb))
+}
+
+show_at_to(v, dest) {
+  n = show_at(v, 0, 0)
+  i = 0
+  while i < n {
+    st8(dest + i, ld8(buf() + i))
+    i = i + 1
+  }
+  n
+}
+
+vbin(a, b, op) {
+  av = 0
+  bv = 0
+  if is_ref(a) {
+    if ld64(raw_of(a)) == 2 {
+      av = 1
+    }
+  }
+  if is_ref(b) {
+    if ld64(raw_of(b)) == 2 {
+      bv = 1
+    }
+  }
+  if av == 0 {
+    if bv == 0 {
+      sys_quit(1)
+    }
+  }
+  n = 0
+  if av {
+    n = ld64(raw_of(a) + 8)
+  } else {
+    n = ld64(raw_of(b) + 8)
+  }
+  if av {
+    if bv {
+      if ld64(raw_of(a) + 8) != ld64(raw_of(b) + 8) {
+        sys_quit(1)
+      }
+    }
+  }
+  out = xaert_vec_new(n)
+  i = 0
+  while i < n {
+    x = a
+    y = b
+    if av {
+      x = ld64(raw_of(a) + 16 + i * 8)
+    }
+    if bv {
+      y = ld64(raw_of(b) + 16 + i * 8)
+    }
+    z = 0
+    if op == 0 {
+      z = x + y
+    }
+    if op == 1 {
+      z = x - y
+    }
+    if op == 2 {
+      z = x * y
+    }
+    if op == 3 {
+      if y == 0 {
+        sys_quit(1)
+      }
+      z = x / y
+    }
+    xaert_vec_set(out, i, fitv(z))
+    i = i + 1
+  }
+  out
+}
+
+xaert_vadd(a, b) {
+  vbin(a, b, 0)
+}
+xaert_vsub(a, b) {
+  vbin(a, b, 1)
+}
+xaert_vmul(a, b) {
+  vbin(a, b, 2)
+}
+xaert_vdiv(a, b) {
+  vbin(a, b, 3)
+}
+
+xaert_eq(a, b) {
+  if is_ref(a) == 0 {
+    if is_ref(b) == 0 {
+      if a == b {
+        return 1
+      }
+      return 0
+    }
+    return 0
+  }
+  if is_ref(b) == 0 {
+    return 0
+  }
+  ha = raw_of(a)
+  hb = raw_of(b)
+  if ld64(ha) != ld64(hb) {
+    return 0
+  }
+  if ld64(ha + 8) != ld64(hb + 8) {
+    return 0
+  }
+  kind = ld64(ha)
+  n = ld64(ha + 8)
+  if kind == 5 {
+    return 1
+  }
+  if kind == 1 {
+    return same_name(ha + 16, hb + 16)
+  }
+  if kind == 2 {
+    i = 0
+    while i < n {
+      if ld64(ha + 16 + i * 8) != ld64(hb + 16 + i * 8) {
+        return 0
+      }
+      i = i + 1
+    }
+    return 1
+  }
+  if kind == 4 {
+    i = 0
+    while i < n {
+      if xaert_eq(ld64(ha + 16 + i * 8), ld64(hb + 16 + i * 8)) == 0 {
+        return 0
+      }
+      i = i + 1
+    }
+    return 1
+  }
+  i = 0
+  while i < n {
+    if same_name(ld64(ha + 16 + i * 16), ld64(hb + 16 + i * 16)) == 0 {
+      return 0
+    }
+    if xaert_eq(ld64(ha + 16 + i * 16 + 8), ld64(hb + 16 + i * 16 + 8)) == 0 {
+      return 0
+    }
+    i = i + 1
+  }
+  1
+}
+
+xaert_mem(n) {
+  if n <= 0 {
+    sys_quit(1)
+  }
+  p = bump(n)
+  i = 0
+  while i < n {
+    st8(p + i, 0)
+    i = i + 1
+  }
+  p
+}
+
+xaert_touch(n) {
+  if n <= 0 {
+    sys_quit(1)
+  }
+  p = bump(n)
+  st8(p, 1)
+  st8(p + n - 1, 1)
+  1
+}
+
+xaert_syscall(op) {
+  if op != 0 {
+    sys_quit(1)
+  }
+  sys_pid()
+}
+
+xaert_libcall(op) {
+  if op != 0 {
+    sys_quit(1)
+  }
+  sys_pid()
+}
+
+xaert_simd(a, b) {
+  a + b
+}
+
+xaert_gpu(op) {
+  if op != 0 {
+    sys_quit(1)
+  }
+  0
+}
+
+xaert_devmap(op) {
+  if op != 0 {
+    sys_quit(1)
+  }
+  page = sys_page()
+  p = sys_map(page)
+  if p == 0 - 1 {
+    sys_quit(1)
+  }
+  sys_commit(p, page)
+  st8(p, 1)
+  1
+}
+
+xaert_layer(n) {
+  if n < 0 {
+    return 0 - 1
+  }
+  if n > 6 {
+    return 0 - 1
+  }
+  n
+}
