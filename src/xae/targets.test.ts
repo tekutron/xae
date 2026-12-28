@@ -45,7 +45,7 @@ describe("target matrix", () => {
     assert.equal(wasm.ok, true);
     if (!wasm.ok || !wasm.wasm) return;
     const lines: string[] = [];
-    const inst = new WebAssembly.Instance(new WebAssembly.Module(wasm.wasm as BufferSource), { xae: { say(v: bigint) { lines.push(String(v)); } } });
+    const inst = new WebAssembly.Instance(new WebAssembly.Module(wasm.wasm as BufferSource), { xae: { say(v: bigint) { lines.push(String(v)); }, fsay() {}, sqrt(v: bigint) { return v; }, exp(v: bigint) { return v; }, log(v: bigint) { return v; }, tanh(v: bigint) { return v; }, xload() { return 0n; }, xstore() {}, xloadi() { return 0n; }, xrate() { return 0n; } } });
     (inst.exports.main as () => void)();
     assert.deepEqual(lines, ["2"]);
 
@@ -53,5 +53,19 @@ describe("target matrix", () => {
     assert.equal(spirv.ok, true);
     if (!spirv.ok) return;
     assert.match(spirv.asm, /OpEntryPoint GLCompute/);
+    assert.match(spirv.asm, /GlobalInvocationId/);
+    assert.match(spirv.asm, /OpLoopMerge/);
+    assert.match(spirv.asm, /OpFMul/);
+    writeFileSync(join(dir, "k.spv.txt"), spirv.asm);
+    execFileSync("spirv-as", [join(dir, "k.spv.txt"), "-o", join(dir, "k.spv")]);
+    execFileSync("spirv-val", [join(dir, "k.spv")]);
+
+    const winLayer = compileMachine(readFileSync("src/xae/hw/kernels.xae", "utf8") + "\ng = gemm([1.0, 2.0], [3.0, 4.0], 1, 2, 1)\nsay g[0]\n", { box: false, target: "x86_64-windows" });
+    assert.equal(winLayer.ok, true);
+    if (!winLayer.ok) return;
+    writeFileSync(join(dir, "winlayer.s"), winLayer.asm);
+    writeFileSync(join(dir, "winrt.s"), runtimeAsm("x86_64-windows"));
+    execFileSync("x86_64-w64-mingw32-gcc", ["-o", join(dir, "winlayer.exe"), join(dir, "winlayer.s"), join(dir, "winrt.s"), "-lm"]);
+    assert.match(execFileSync("file", [join(dir, "winlayer.exe")], { encoding: "utf8" }), /PE32\+/);
   });
 });

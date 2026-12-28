@@ -21,6 +21,9 @@ export type Insn =
   | { op: "fexp" }
   | { op: "flog" }
   | { op: "ftanh" }
+  | { op: "flload"; slot: number; proven?: boolean }
+  | { op: "flstore"; index: number; slot: number; proven?: boolean }
+  | { op: "fllen" }
   | { op: "load"; slot: number }
   | { op: "store"; slot: number; proven?: boolean; ref?: boolean; dyn?: boolean }
   | { op: "add"; slot: number; bare?: boolean }

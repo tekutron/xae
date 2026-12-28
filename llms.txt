@@ -13,7 +13,8 @@ Xae (pronounced "zay") is the language. Start here, then open the doc that match
 - docs/LAYER1.md — text, vectors, records, guard, and range on that machine, and what is not done yet
 - docs/NONXAE.md — remaining non-Xae files, and the next burn-down
 - src/xae/hw/infer.xae — CPU inference check
-- src/xae/port/numeric.xae — numeric demo
+- src/xae/port/numeric.xae — numeric demo, also compiled to wasm32
+- src/xae/port/wasm_port.xae — wasm numeric kernels compiled by the wasm32 backend
 - examples/hw/float.xae — native f64 and a non-capturing closure
 - examples/hw/kernels.xae — native float-list gemm
 - src/xae/hw/emit_metal.xae — prints the Metal inference library

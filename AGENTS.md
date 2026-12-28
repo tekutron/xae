@@ -58,9 +58,9 @@ console.log(compileMachine(src, { box: false, target: "x64" }).ok);
 | `"metal"` | Metal Shading Language for an integer function, plus the inference kernels in `src/xae/hw/infer.metal`. No Metal device is linked into Node, so `runKernel` runs the CPU kernels. The Mac build is in `docs/MACOS_GPU.md`. |
 | `"riscv64-linux"` | Linux RISC-V 64 assembly. `riscv64-linux-gnu-gcc -static`, then `qemu-riscv64-static`. |
 | `"x86_64-macos"` | Apple x86-64 Mach-O assembly. |
-| `"x86_64-windows"` | Microsoft x64 assembly. |
-| `"wasm32"` | A wasm32 module. Node runs it with a `say` import. |
-| `"spirv"` | SPIR-V compute text. |
+| `"x86_64-windows"` | Microsoft x64 assembly. `runtimeAsm("x86_64-windows")` links Layer 1 with MinGW. |
+| `"wasm32"` | A wasm32 module. Node runs it with the `xae` imports, including `numeric.xae`. |
+| `"spirv"` | SPIR-V compute text with storage buffers, `GlobalInvocationId`, and a matvec loop. |
 
 `box` defaults to on. `box: false` skips the predictor and emits the ordinary program. There is no command-line `--target` flag. Pass `target: "aarch64-macos"` to `compileMachine`.
 

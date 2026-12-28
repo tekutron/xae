@@ -1,4 +1,4 @@
-import { numericWasmBytes } from "./port/numeric.wasm.ts";
+import { numericPortWasmBytes, numericWasmBytes } from "./port/numeric.wasm.ts";
 import {
   jsAttention,
   jsDot,
@@ -11,8 +11,8 @@ import {
   jsStep,
 } from "./numeric.ts";
 
-// Packed numeric port. Wasm memory is the shared buffer: weights allocated
-// with allocDurableF64 are passed by offset, with no per-call copy.
+// Numeric port built from Xae. Durable weights live in one arena.
+// Kernel calls read and write that arena through xload and xstore.
 
 export type NumericPort = {
   readonly name: string;
@@ -38,121 +38,65 @@ export const copyStats = {
   attentionCopy: 0,
 };
 
-type WasmExports = {
-  memory: WebAssembly.Memory;
-  xae_dot(a: number, b: number, n: number): number;
-  xae_gemm(a: number, b: number, out: number, rows: number, inner: number, cols: number): number;
-  xae_gemm_f32(a: number, b: number, out: number, rows: number, inner: number, cols: number): number;
-  xae_rmsnorm(x: number, w: number, out: number, n: number, eps: number): number;
-  xae_silu(x: number, out: number, n: number): number;
-  xae_gelu(x: number, out: number, n: number): number;
-  xae_softmax(x: number, out: number, n: number): number;
-  xae_attention(
-    q: number,
-    k: number,
-    v: number,
-    out: number,
-    rows: number,
-    keys: number,
-    d: number,
-    scores: number,
-  ): number;
-  xae_step(
-    embed: number,
-    wout: number,
-    ids: number,
-    nIds: number,
-    V: number,
-    D: number,
-    lr: number,
-    scratch: number,
-    loss: number,
-  ): number;
-  xae_arena_base(): number;
-  xae_arena_bytes(): number;
+type PortExports = {
+  xae_dot(n: bigint): bigint;
+  xae_gemm(rows: bigint, inner: bigint, cols: bigint): bigint;
+  xae_rmsnorm(n: bigint, eps: bigint): bigint;
+  xae_silu(n: bigint): bigint;
+  xae_gelu(n: bigint): bigint;
+  xae_softmax(n: bigint): bigint;
+  xae_attention(rows: bigint, keys: bigint, d: bigint): bigint;
+  xae_step(nIds: bigint, V: bigint, D: bigint, lr: bigint): bigint;
 };
 
-let exp: WasmExports | null = null;
-let arenaBase = 0;
-let arenaBytes = 0;
+const ARENA = 1 << 20;
+let arena: Float64Array | null = null;
+let heap = new Float64Array(ARENA);
 let durable = 0;
+let rate = 0;
+let exp: PortExports | null = null;
 
-function mem(): ArrayBuffer {
-  if (!exp) throw new Error("wasm port is off");
-  return exp.memory.buffer;
+function bits(v: number): bigint {
+  const raw = Buffer.alloc(8);
+  raw.writeDoubleLE(v);
+  return raw.readBigInt64LE();
 }
 
-class Scratch {
-  private cursor = durable;
-  alloc(bytes: number, align: number): number | null {
-    const rel = (this.cursor + align - 1) & ~(align - 1);
-    if (rel + bytes > arenaBytes) return null;
-    this.cursor = rel + bytes;
-    return arenaBase + rel;
-  }
-  f64(n: number): number | null {
-    return this.alloc(n * 8, 8);
-  }
-  f32(n: number): number | null {
-    return this.alloc(n * 4, 4);
-  }
-  i32(n: number): number | null {
-    return this.alloc(n * 4, 4);
-  }
+function num(v: bigint): number {
+  const raw = Buffer.alloc(8);
+  raw.writeBigInt64LE(BigInt.asIntN(64, v));
+  return raw.readDoubleLE();
 }
 
-function viewF64(offset: number, n: number): Float64Array {
-  return new Float64Array(mem(), offset, n);
-}
-
-function offOf(view: Float64Array): number | null {
-  if (!exp || view.buffer !== mem() || view.byteOffset % 8 !== 0) return null;
-  if (view.byteOffset < arenaBase || view.byteOffset + view.byteLength > arenaBase + arenaBytes) return null;
-  return view.byteOffset;
+function inArenaView(view: ArrayBufferView): boolean {
+  return arena !== null && view.buffer === arena.buffer;
 }
 
 export function inArena(view: ArrayBufferView): boolean {
-  if (!exp || view.buffer !== mem()) return false;
-  return view.byteOffset >= arenaBase && view.byteOffset + view.byteLength <= arenaBase + arenaBytes;
+  if (!arena || view.buffer !== arena.buffer) return false;
+  return view.byteOffset >= arena.byteOffset && view.byteOffset + view.byteLength <= arena.byteOffset + arena.byteLength;
 }
 
 export function allocDurableF64(n: number): Float64Array | null {
-  if (!exp || n <= 0) return null;
+  if (!arena || n <= 0) return null;
   const rel = (durable + 7) & ~7;
-  const bytes = n * 8;
-  if (rel + bytes > arenaBytes) return null;
-  durable = rel + bytes;
-  return new Float64Array(mem(), arenaBase + rel, n);
+  if (rel + n > arena.length) return null;
+  durable = rel + n;
+  return arena.subarray(rel, rel + n);
 }
 
-function must(status: number, name: string) {
-  if (status !== 0) throw new Error(`${name} failed`);
-}
-
-function placeF64(scratch: Scratch, data: Float64Array, known: number | null): number | null {
-  if (known != null) return known;
-  const ptr = scratch.f64(data.length);
-  if (ptr == null) return null;
-  viewF64(ptr, data.length).set(data);
-  return ptr;
+function place(dst: number, data: ArrayLike<number>): void {
+  for (let i = 0; i < data.length; i++) heap[dst + i] = data[i];
 }
 
 const wasmImpl: NumericPort = {
   name: "wasm",
   dot(left, right) {
     copyStats.dot += 1;
-    const n = left.length;
-    const ao = offOf(left);
-    const bo = offOf(right);
-    if (ao != null && bo != null) return exp!.xae_dot(ao, bo, n);
-    copyStats.dotCopy += 1;
-    const scratch = new Scratch();
-    const a = scratch.f64(n);
-    const b = scratch.f64(n);
-    if (a == null || b == null) return jsDot(left, right);
-    viewF64(a, n).set(left);
-    viewF64(b, n).set(right);
-    return exp!.xae_dot(a, b, n);
+    if (!inArenaView(left) || !inArenaView(right)) copyStats.dotCopy += 1;
+    place(0, left);
+    place(left.length, right);
+    return num(exp!.xae_dot(BigInt(left.length)));
   },
   gemm(left, right) {
     const rows = left.length;
@@ -169,123 +113,93 @@ const wasmImpl: NumericPort = {
   },
   gemmPacked(a, b, rows, inner, cols) {
     copyStats.gemm += 1;
-    const aIn = offOf(a);
-    const bIn = offOf(b);
-    if (aIn == null || bIn == null) copyStats.gemmCopy += 1;
-    const scratch = new Scratch();
-    const ao = placeF64(scratch, a, aIn);
-    const bo = placeF64(scratch, b, bIn);
-    const oo = scratch.f64(rows * cols);
-    if (ao == null || bo == null || oo == null) return jsGemmPacked(a, b, rows, inner, cols);
-    must(exp!.xae_gemm(ao, bo, oo, rows, inner, cols), "gemm");
-    return new Float64Array(viewF64(oo, rows * cols));
+    if (!inArenaView(a) || !inArenaView(b)) copyStats.gemmCopy += 1;
+    place(0, a);
+    place(rows * inner, b);
+    exp!.xae_gemm(BigInt(rows), BigInt(inner), BigInt(cols));
+    return heap.slice(rows * inner + inner * cols, rows * inner + inner * cols + rows * cols);
   },
   silu(data) {
-    const scratch = new Scratch();
-    const inn = placeF64(scratch, data, offOf(data));
-    const out = scratch.f64(data.length);
-    if (inn == null || out == null) return jsSilu(data);
-    must(exp!.xae_silu(inn, out, data.length), "silu");
-    return new Float64Array(viewF64(out, data.length));
+    place(0, data);
+    exp!.xae_silu(BigInt(data.length));
+    return heap.slice(data.length, data.length * 2);
   },
   gelu(data) {
-    const scratch = new Scratch();
-    const inn = placeF64(scratch, data, offOf(data));
-    const out = scratch.f64(data.length);
-    if (inn == null || out == null) return jsGelu(data);
-    must(exp!.xae_gelu(inn, out, data.length), "gelu");
-    return new Float64Array(viewF64(out, data.length));
+    place(0, data);
+    exp!.xae_gelu(BigInt(data.length));
+    return heap.slice(data.length, data.length * 2);
   },
   softmax(data) {
-    const scratch = new Scratch();
-    const inn = placeF64(scratch, data, offOf(data));
-    const out = scratch.f64(data.length);
-    if (inn == null || out == null) return jsSoftmax(data);
-    must(exp!.xae_softmax(inn, out, data.length), "softmax");
-    return new Float64Array(viewF64(out, data.length));
+    place(0, data);
+    exp!.xae_softmax(BigInt(data.length));
+    return heap.slice(data.length, data.length * 2);
   },
   rmsnorm(data, weight, eps) {
-    const scratch = new Scratch();
-    const x = placeF64(scratch, data, offOf(data));
-    const w = placeF64(scratch, weight, offOf(weight));
-    const out = scratch.f64(data.length);
-    if (x == null || w == null || out == null) return jsRmsnorm(data, weight, eps);
-    must(exp!.xae_rmsnorm(x, w, out, data.length, eps), "rmsnorm");
-    return new Float64Array(viewF64(out, data.length));
+    place(0, data);
+    place(data.length, weight);
+    heap[data.length * 3] = eps;
+    exp!.xae_rmsnorm(BigInt(data.length), 0n);
+    return heap.slice(data.length * 2, data.length * 3);
   },
   attention(q, k, v, rows, keys, d) {
     copyStats.attention += 1;
-    const scratch = new Scratch();
-    const qIn = offOf(q) != null && offOf(k) != null && offOf(v) != null;
-    if (!qIn) copyStats.attentionCopy += 1;
-    const qo = placeF64(scratch, q, offOf(q));
-    const ko = placeF64(scratch, k, offOf(k));
-    const vo = placeF64(scratch, v, offOf(v));
-    const out = scratch.f64(rows * d);
-    const scores = scratch.f64(keys);
-    if (qo == null || ko == null || vo == null || out == null || scores == null) {
-      return jsAttention(q, k, v, rows, keys, d);
-    }
-    must(exp!.xae_attention(qo, ko, vo, out, rows, keys, d, scores), "attention");
-    return new Float64Array(viewF64(out, rows * d));
+    if (!inArenaView(q) || !inArenaView(k) || !inArenaView(v)) copyStats.attentionCopy += 1;
+    place(0, q);
+    place(rows * d, k);
+    place(rows * d + keys * d, v);
+    exp!.xae_attention(BigInt(rows), BigInt(keys), BigInt(d));
+    const outAt = rows * d + keys * d + keys * d + rows * keys;
+    return heap.slice(outAt, outAt + rows * d);
   },
   step(embed, out, ids, V, D, lr) {
     copyStats.step += 1;
-    const scratch = new Scratch();
-    const embedIn = offOf(embed);
-    const outIn = offOf(out);
-    if (embedIn == null || outIn == null) copyStats.stepCopy += 1;
-    const eo = placeF64(scratch, embed, embedIn);
-    const oo = placeF64(scratch, out, outIn);
-    const idPtr = scratch.i32(ids.length);
-    const grads = scratch.f64(2 * V * D + 2 * V + D);
-    const lossPtr = scratch.f64(1);
-    if (eo == null || oo == null || idPtr == null || grads == null || lossPtr == null) {
-      return jsStep(embed, out, ids, V, D, lr);
-    }
-    new Int32Array(mem(), idPtr, ids.length).set(ids);
-    must(exp!.xae_step(eo, oo, idPtr, ids.length, V, D, lr, grads, lossPtr), "step");
-    if (embedIn == null) embed.set(viewF64(eo, embed.length));
-    if (outIn == null) out.set(viewF64(oo, out.length));
-    return viewF64(lossPtr, 1)[0];
+    if (!inArenaView(embed) || !inArenaView(out)) copyStats.stepCopy += 1;
+    place(0, embed);
+    place(V * D, out);
+    for (let i = 0; i < ids.length; i++) heap[2 * V * D + i] = ids[i];
+    rate = lr;
+    const loss = num(exp!.xae_step(BigInt(ids.length), BigInt(V), BigInt(D), 0n));
+    embed.set(heap.subarray(0, V * D));
+    out.set(heap.subarray(V * D, 2 * V * D));
+    return loss;
   },
 };
 
-export function cpuGemmF32(
-  a: Float32Array,
-  b: Float32Array,
-  rows: number,
-  inner: number,
-  cols: number,
-): Float32Array {
+export function cpuGemmF32(a: Float32Array, b: Float32Array, rows: number, inner: number, cols: number): Float32Array {
   if (!exp) return jsGemmF32(a, b, rows, inner, cols);
-  const scratch = new Scratch();
-  const ap = scratch.f32(a.length);
-  const bp = scratch.f32(b.length);
-  const op = scratch.f32(rows * cols);
-  if (ap == null || bp == null || op == null) return jsGemmF32(a, b, rows, inner, cols);
-  new Float32Array(mem(), ap, a.length).set(a);
-  new Float32Array(mem(), bp, b.length).set(b);
-  if (exp.xae_gemm_f32(ap, bp, op, rows, inner, cols) !== 0) return jsGemmF32(a, b, rows, inner, cols);
-  return new Float32Array(new Float32Array(mem(), op, rows * cols));
+  const packed = wasmImpl.gemmPacked(Float64Array.from(a), Float64Array.from(b), rows, inner, cols);
+  return Float32Array.from(packed);
 }
 
 function loadWasm(): NumericPort | null {
   try {
-    const bytes = numericWasmBytes();
-    const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes as BufferSource));
-    const got = instance.exports as unknown as WasmExports;
-    if (typeof got.xae_dot !== "function" || !got.memory) return null;
-    const base = got.xae_arena_base();
-    const size = got.xae_arena_bytes();
-    if (base % 8 !== 0 || size < 1024) return null;
+    const demo = numericWasmBytes();
+    new WebAssembly.Module(demo as BufferSource);
+    heap = new Float64Array(ARENA);
+    const imports = {
+      xae: {
+        say() {},
+        fsay() {},
+        sqrt(v: bigint) { return bits(Math.sqrt(num(v))); },
+        exp(v: bigint) { return bits(Math.exp(num(v))); },
+        log(v: bigint) { return bits(Math.log(num(v))); },
+        tanh(v: bigint) { return bits(Math.tanh(num(v))); },
+        xload(i: bigint) { return bits(heap[Number(i)] ?? 0); },
+        xloadi(i: bigint) { return BigInt(Math.round(heap[Number(i)] ?? 0)); },
+        xstore(i: bigint, v: bigint) { heap[Number(i)] = num(v); },
+        xrate() { return bits(rate); },
+      },
+    };
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(numericPortWasmBytes() as BufferSource), imports);
+    const got = instance.exports as unknown as PortExports;
+    if (typeof got.xae_dot !== "function" || typeof got.xae_step !== "function") return null;
     exp = got;
-    arenaBase = base;
-    arenaBytes = size;
+    arena = new Float64Array(ARENA);
     durable = 0;
     return wasmImpl;
   } catch {
     exp = null;
+    arena = null;
     return null;
   }
 }

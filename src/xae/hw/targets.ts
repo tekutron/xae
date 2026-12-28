@@ -97,6 +97,23 @@ function aprint(fn: FnEmit, macho = false): string {
     } else if (insn.op === "fsqrt" || insn.op === "fexp" || insn.op === "flog" || insn.op === "ftanh") {
       const lib = insn.op === "fsqrt" ? "sqrt" : insn.op === "fexp" ? "exp" : insn.op === "flog" ? "log" : "tanh";
       lines.push("fmov d0, x0", `bl ${sym(lib)}`, "fmov x0, d0");
+    } else if (insn.op === "fllen") {
+      lines.push("ldr x10, =18014398509481984", "sub x0, x0, x10", "ldr x0, [x0, #8]");
+    } else if (insn.op === "flload") {
+      lines.push("ldr x10, =18014398509481984", "sub x0, x0, x10", `ldr x11, ${amem(insn.slot)}`);
+      if (!insn.proven) {
+        const bad = loc(`.Lxae_fl${armSum}`);
+        const ok = loc(`.Lxae_fle${armSum++}`);
+        lines.push("cmp x11, #0", `b.lt ${bad}`, "ldr x12, [x0, #8]", "cmp x11, x12", `b.ge ${bad}`, "ldr x13, [x0, #24]", "ldr x0, [x13, x11, lsl #3]", `b ${ok}`, `${bad}:`, "mov w0, #1", `bl ${sym("exit")}`, `${ok}:`);
+      } else lines.push("ldr x13, [x0, #24]", "ldr x0, [x13, x11, lsl #3]");
+      lines.push("fmov d0, x0");
+    } else if (insn.op === "flstore") {
+      lines.push("mov x9, x0", `ldr x0, ${amem(insn.slot)}`, "ldr x10, =18014398509481984", "sub x0, x0, x10", `ldr x11, ${amem(insn.index)}`);
+      if (!insn.proven) {
+        const bad = loc(`.Lxae_fs${armSum}`);
+        const ok = loc(`.Lxae_fse${armSum++}`);
+        lines.push("cmp x11, #0", `b.lt ${bad}`, "ldr x12, [x0, #8]", "cmp x11, x12", `b.ge ${bad}`, "ldr x13, [x0, #24]", "str x9, [x13, x11, lsl #3]", `b ${ok}`, `${bad}:`, "mov w0, #1", `bl ${sym("exit")}`, `${ok}:`);
+      } else lines.push("ldr x13, [x0, #24]", "str x9, [x13, x11, lsl #3]");
     } else if (insn.op === "fsay") {
       if (macho) lines.push("sub sp, sp, #16", "str x0, [sp]", ...page("x0", ".Lxae_ffmt"), `bl ${sym("printf")}`, "add sp, sp, #16");
       else lines.push("fmov d0, x0", ...page("x0", ".Lxae_ffmt"), "bl printf");

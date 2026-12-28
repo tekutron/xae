@@ -4,6 +4,7 @@ import { fingerprint, seal, verifyInsns, type Insn, type Proposal, type SealPath
 import { predict as magicBoxPredict } from "./magic-box.ts";
 import { HOST_CALLS, permitGap, permitsIn } from "../limits.ts";
 import { assembleMetal } from "./metal.ts";
+import { assembleSpirv } from "./spirv.ts";
 import { assembleArm64, assembleMachO, assemblePtx } from "./targets.ts";
 import { assembleRiscv } from "./riscv.ts";
 import { assembleWin64 } from "./win64.ts";
@@ -688,6 +689,7 @@ type Ctx = {
   owned: number[];
   closures: Map<string, string>;
   flists: boolean;
+  safe: { list: string; index: string; bound: string | null } | null;
 };
 
 type Kind = "int" | "float" | "fn" | "str" | "vec" | "list" | "flist" | "seal" | "any";
@@ -767,6 +769,7 @@ function kindOf(expr: HwExpr, ctx: Ctx): Kind {
     return left === "int" && right === "int" ? "int" : "any";
   }
   if (expr.k === "neg") return kindOf(expr.x, ctx) === "float" ? "float" : "int";
+  if (expr.k === "call" && (expr.name === "xload" || expr.name === "xrate")) return "float";
   if (expr.k === "call") return ctx.fnKinds.get(expr.name) ?? "int";
   if (expr.k === "bin") {
     const l = kindOf(expr.l, ctx);
@@ -871,7 +874,16 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     ctx.strs.push(expr.v);
     return [{ op: "lit", id: ctx.strs.length - 1 }];
   }
+  if (expr.k === "len" && kindOf(expr.x, ctx) === "flist") return [...lowerExpr(expr.x, ctx), { op: "fllen" }];
   if (expr.k === "len") return callRuntime("xaert_len", [{ expr: expr.x, raw: true }], ctx);
+  if (expr.k === "index" && kindOf(expr.x, ctx) === "flist") {
+    const listSlot = alloc(ctx);
+    const indexSlot = alloc(ctx);
+    const proven = ctx.safe !== null && expr.x.k === "name" && expr.i.k === "name" && expr.x.name === ctx.safe.list && expr.i.name === ctx.safe.index;
+    const parts = [...lowerExpr(expr.x, ctx), { op: "store" as const, slot: listSlot, ref: true }, ...lowerExpr(expr.i, ctx), { op: "store" as const, slot: indexSlot, proven: true }, { op: "load" as const, slot: listSlot }, { op: "flload" as const, slot: indexSlot, ...(proven ? { proven: true } : {}) }];
+    ctx.scratch -= 2;
+    return parts;
+  }
   if (expr.k === "index") return callRuntime("xaert_index", [{ expr: expr.x, raw: true }, { expr: expr.i, raw: false }], ctx);
   if (expr.k === "field") return runtime("xaert_field", [lowerExpr(expr.x, ctx), [symOf(expr.name, ctx)]], [true, true], ctx);
   if (expr.k === "vec") {
@@ -908,6 +920,7 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     return parts;
   }
   if (expr.k === "call") {
+    if (expr.name === "len" && expr.args.length === 1 && !ctx.fns.has("len") && kindOf(expr.args[0], ctx) === "flist") return [...lowerExpr(expr.args[0], ctx), { op: "fllen" }];
     if (expr.name === "len" && expr.args.length === 1 && !ctx.fns.has("len")) return callRuntime("xaert_len", [{ expr: expr.args[0], raw: true }], ctx);
     const fn = ctx.fns.get(expr.name);
     if (!fn || fn.params.length !== expr.args.length) fail(`bad call ${expr.name}`);
@@ -1240,6 +1253,36 @@ function refKind(ctx: Ctx, expr: HwExpr): boolean {
   return !ctx.plain && k !== "int" && k !== "float" && k !== "fn";
 }
 
+function lenName(expr: HwExpr): string | null {
+  if (expr.k === "len" && expr.x.k === "name") return expr.x.name;
+  if (expr.k === "call" && expr.name === "len" && expr.args.length === 1 && expr.args[0].k === "name") return expr.args[0].name;
+  return null;
+}
+
+function safeWalk(cond: HwExpr, before: HwStmt[], ctx: Ctx): { list: string; index: string; bound: string | null } | null {
+  if (cond.k !== "bin" || cond.op !== "<" || cond.l.k !== "name") return null;
+  const index = cond.l.name;
+  let list = lenName(cond.r);
+  let bound: string | null = null;
+  if (!list && cond.r.k === "name") {
+    bound = cond.r.name;
+    for (let i = before.length - 1; i >= 0; i--) {
+      const stmt = before[i];
+      if ((stmt.k === "let" || stmt.k === "set") && stmt.name === bound) {
+        list = lenName(stmt.x);
+        break;
+      }
+    }
+  }
+  if (!list || kindOf({ k: "name", name: list }, ctx) !== "flist") return null;
+  let started = false;
+  for (const stmt of before) {
+    if ((stmt.k === "let" || stmt.k === "set") && stmt.name === index) started = stmt.x.k === "num" && stmt.x.v === 0n;
+  }
+  if (!started) return null;
+  return { list, index, bound };
+}
+
 function emitStmtList(stmts: HwStmt[], ctx: Ctx, labels: { n: number }, out: Insn[]) {
   ctx.slots.push(new Map());
   const mark = ctx.owned.length;
@@ -1248,6 +1291,7 @@ function emitStmtList(stmts: HwStmt[], ctx: Ctx, labels: { n: number }, out: Ins
     if (stmt.k === "let" || stmt.k === "set") {
       const slot = stmt.k === "let" ? bind(ctx, stmt.name) : lookupSlot(ctx, stmt.name);
       const prove = ctx.prove === stmt.name && stmt.k === "set" && plusOne(stmt.x, stmt.name);
+      if (ctx.safe && (stmt.name === ctx.safe.list || stmt.name === ctx.safe.index || stmt.name === ctx.safe.bound)) ctx.safe = null;
       if (!ctx.plain) {
         if (stmt.k === "let") ctx.kinds.set(stmt.name, kindOf(stmt.x, ctx));
         else if (kindOf(stmt.x, ctx) === "float" || kindOf(stmt.x, ctx) === "flist") ctx.kinds.set(stmt.name, kindOf(stmt.x, ctx));
@@ -1267,6 +1311,12 @@ function emitStmtList(stmts: HwStmt[], ctx: Ctx, labels: { n: number }, out: Ins
       } else {
         out.push(...placed(stmt.x, ctx, [{ op: "store", slot, ...(prove ? { proven: true } : {}), ...(ref ? { ref: true } : {}) }]));
       }
+    } else if (stmt.k === "setIndex" && kindOf(stmt.target, ctx) === "flist") {
+      const listSlot = alloc(ctx);
+      const indexSlot = alloc(ctx);
+      const proven = ctx.safe !== null && stmt.target.k === "name" && stmt.i.k === "name" && stmt.target.name === ctx.safe.list && stmt.i.name === ctx.safe.index;
+      out.push(...lowerExpr(stmt.target, ctx), { op: "store", slot: listSlot, ref: true }, ...lowerExpr(stmt.i, ctx), { op: "store", slot: indexSlot, proven: true }, ...lowerExpr(stmt.x, ctx), { op: "flstore", index: indexSlot, slot: listSlot, ...(proven ? { proven: true } : {}) });
+      ctx.scratch -= 2;
     } else if (stmt.k === "setIndex") {
       out.push(...runtime("xaert_set_index", [lowerExpr(stmt.target, ctx), lowerExpr(stmt.i, ctx), lowerExpr(stmt.x, ctx)], [true, false, rawValue(stmt.x, ctx) || kindOf(stmt.x, ctx) === "float"], ctx));
     } else if (stmt.k === "setField") {
@@ -1359,9 +1409,12 @@ function emitStmtList(stmts: HwStmt[], ctx: Ctx, labels: { n: number }, out: Ins
       out.push({ op: "label", name: loopHead });
       emitBranch(stmt.c, ctx, end, out);
       const saved = ctx.prove;
+      const savedSafe = ctx.safe;
       ctx.prove = prove;
+      ctx.safe = safeWalk(stmt.c, stmts.slice(0, index), ctx) ?? ctx.safe;
       emitStmtList(stmt.body, ctx, labels, out);
       ctx.prove = saved;
+      ctx.safe = savedSafe;
       out.push({ op: "jmp", name: loopHead }, { op: "label", name: end });
     } else if (stmt.k === "guard") {
       const failL = `.Lxae_${labels.n++}`;
@@ -1755,7 +1808,7 @@ function select(prog: HwProg, box: boolean, bag?: SurveyBag, oracle: Oracle = ma
       const kind = floatParams.has(`${name}:${param}:list`) ? "flist" : paramIsRef(body, param) ? "any" : floatParams.has(`${name}:${param}`) ? "float" : "int";
       kinds.set(param, kind);
     });
-    const ctx: Ctx = { slots: [], cursor: 0, nLocals: 0, scratch: 0, scratchHigh: 0, trace, box, fns, bag, predict: oracle, labels, prove: null, strs, names, kinds, fnKinds, plain, owned: [], closures: new Map(), flists: touchesFloat(body) || params.some((param) => floatParams.has(`${name}:${param}:list`)) };
+    const ctx: Ctx = { slots: [], cursor: 0, nLocals: 0, scratch: 0, scratchHigh: 0, trace, box, fns, bag, predict: oracle, labels, prove: null, strs, names, kinds, fnKinds, plain, owned: [], closures: new Map(), flists: touchesFloat(body) || params.some((param) => floatParams.has(`${name}:${param}:list`)), safe: null };
     ctx.slots = [new Map()];
     for (const param of params) bind(ctx, param);
     countLocals(body, ctx);
@@ -1872,6 +1925,8 @@ function printInsns(insns: Insn[], params: number, mem: (slot: number) => string
     const skip = `.Lxae_ref${refLabels++}`;
     lines.push("movq %rax, %r9", "sarq $54, %r9", "cmpq $1, %r9", `je ${skip}`, ...shield, `${skip}:`);
   };
+  let xmmLive = false;
+  const floatSlots = new Set<number>();
   if (hoist && !raw) lines.push("movabsq $9007199254740991, %r10", "movabsq $-9007199254740991, %r11");
   for (let i = 0; i < params; i++) {
     const dest = reg(i);
@@ -1881,35 +1936,73 @@ function printInsns(insns: Insn[], params: number, mem: (slot: number) => string
     else if (!dest) lines.push(`movq ${ARG[i]}, %rax`, ...shield, `movq %rax, ${mem(i)}`);
   }
   for (const insn of insns) {
+    const keepXmm = insn.op === "fadd" || insn.op === "fsub" || insn.op === "fmul" || insn.op === "fdiv" || insn.op === "fcmp" || insn.op === "fsqrt" || insn.op === "fexp" || insn.op === "flog" || insn.op === "ftanh" || insn.op === "flload" || insn.op === "i2f" || insn.op === "load" || insn.op === "store" || insn.op === "fimm";
+    if (!keepXmm) xmmLive = false;
     if (insn.op === "imm") lines.push(imm32(insn.value) ? `movq $${insn.value}, %rax` : `movabsq $${insn.value}, %rax`);
-    else if (insn.op === "fimm") lines.push(`movabsq $${BigInt.asIntN(64, insn.bits)}, %rax`);
+    else if (insn.op === "fimm") {
+      lines.push(`movabsq $${BigInt.asIntN(64, insn.bits)}, %rax`, "movq %rax, %xmm0");
+      xmmLive = true;
+    }
     else if (insn.op === "fnptr") lines.push(`leaq xae_${insn.name}(%rip), %rax`);
-    else if (insn.op === "i2f") lines.push("cvtsi2sdq %rax, %xmm0", "movq %xmm0, %rax");
-    else if (insn.op === "fneg") lines.push("movabsq $-9223372036854775808, %r11", "xorq %r11, %rax");
+    else if (insn.op === "i2f") {
+      lines.push("cvtsi2sdq %rax, %xmm0", "movq %xmm0, %rax");
+      xmmLive = true;
+    } else if (insn.op === "fneg") {
+      lines.push("movabsq $-9223372036854775808, %r11", "xorq %r11, %rax");
+      xmmLive = false;
+    }
     else if (insn.op === "fadd" || insn.op === "fsub" || insn.op === "fmul" || insn.op === "fdiv") {
       const op = insn.op === "fadd" ? "addsd" : insn.op === "fsub" ? "subsd" : insn.op === "fmul" ? "mulsd" : "divsd";
       const rhs = source(insn.slot);
-      lines.push("movq %rax, %xmm0");
+      if (!xmmLive) lines.push("movq %rax, %xmm0");
       if (rhs.startsWith("%")) lines.push(`movq ${rhs}, %xmm1`, `${op} %xmm1, %xmm0`);
       else lines.push(`${op} ${rhs}, %xmm0`);
       lines.push("movq %xmm0, %rax");
+      xmmLive = true;
     } else if (insn.op === "fcmp") {
       const set = insn.cc === "lt" ? "setb" : insn.cc === "le" ? "setbe" : insn.cc === "gt" ? "seta" : insn.cc === "ge" ? "setae" : insn.cc === "eq" ? "sete" : "setne";
       const rhs = source(insn.slot);
-      lines.push("movq %rax, %xmm0");
+      if (!xmmLive) lines.push("movq %rax, %xmm0");
       if (rhs.startsWith("%")) lines.push(`movq ${rhs}, %xmm1`, "ucomisd %xmm1, %xmm0");
       else lines.push(`ucomisd ${rhs}, %xmm0`);
       lines.push(`${set} %al`, "movzbq %al, %rax");
+      xmmLive = false;
     } else if (insn.op === "callptr") {
       for (let i = 0; i < insn.n; i++) lines.push(`movq ${temp(i)}, ${ARG[i]}`);
       lines.push("call *%rax");
     } else if (insn.op === "fsqrt" || insn.op === "fexp" || insn.op === "flog" || insn.op === "ftanh") {
       const lib = insn.op === "fsqrt" ? "sqrt" : insn.op === "fexp" ? "exp" : insn.op === "flog" ? "log" : "tanh";
-      lines.push("movq %rax, %xmm0", "movq %rsp, %r10", "andq $-16, %rsp", "subq $16, %rsp", "movq %r10, (%rsp)", `call ${lib}@PLT`, "movq (%rsp), %rsp", "movq %xmm0, %rax");
+      if (!xmmLive) lines.push("movq %rax, %xmm0");
+      lines.push("movq %rsp, %r10", "andq $-16, %rsp", "subq $16, %rsp", "movq %r10, (%rsp)", `call ${lib}@PLT`, "movq (%rsp), %rsp", "movq %xmm0, %rax");
+      xmmLive = true;
+    } else if (insn.op === "fllen") {
+      lines.push("movabsq $18014398509481984, %r11", "subq %r11, %rax", "movq 8(%rax), %rax");
+    } else if (insn.op === "flload") {
+      lines.push("movabsq $18014398509481984, %r11", "subq %r11, %rax", `movq ${source(insn.slot)}, %r10`);
+      if (!insn.proven) {
+        const bad = `.Lxae_fl${refLabels++}`;
+        lines.push("cmpq $0, %r10", `jl ${bad}`, "cmpq 8(%rax), %r10", `jge ${bad}`, "movq 24(%rax), %r11", "movq (%r11,%r10,8), %rax", `jmp ${bad}e`, `${bad}:`, "movl $1, %edi", "call exit@PLT", `${bad}e:`);
+      } else lines.push("movq 24(%rax), %r11", "movq (%r11,%r10,8), %rax");
+      lines.push("movq %rax, %xmm0");
+      xmmLive = true;
+    } else if (insn.op === "flstore") {
+      lines.push("movq %rax, %r9", `movq ${source(insn.slot)}, %rax`, "movabsq $18014398509481984, %r11", "subq %r11, %rax", `movq ${source(insn.index)}, %r10`);
+      if (!insn.proven) {
+        const bad = `.Lxae_fs${refLabels++}`;
+        lines.push("cmpq $0, %r10", `jl ${bad}`, "cmpq 8(%rax), %r10", `jge ${bad}`, "movq 24(%rax), %r11", "movq %r9, (%r11,%r10,8)", `jmp ${bad}e`, `${bad}:`, "movl $1, %edi", "call exit@PLT", `${bad}e:`);
+      } else lines.push("movq 24(%rax), %r11", "movq %r9, (%r11,%r10,8)");
+      xmmLive = false;
     } else if (insn.op === "fsay") {
       lines.push("movq %rax, %xmm0", "leaq .Lxae_ffmt(%rip), %rdi", "movl $1, %eax", "movq %rsp, %r10", "andq $-16, %rsp", "subq $16, %rsp", "movq %r10, (%rsp)", "call printf@PLT", "movq (%rsp), %rsp");
+      xmmLive = false;
     }
-    else if (insn.op === "load") lines.push(`movq ${source(insn.slot)}, %rax`);
+    else if (insn.op === "load") {
+      lines.push(`movq ${source(insn.slot)}, %rax`);
+      if (floatSlots.has(insn.slot)) {
+        lines.push("movq %rax, %xmm0");
+        xmmLive = true;
+      } else xmmLive = false;
+    }
     else if (insn.op === "shield") lines.push(...shield);
     else if (insn.op === "lit") lines.push(`leaq .Lxae_s${insn.id}(%rip), %rax`, "movabsq $18014398509481984, %r9", "orq %r9, %rax");
     else if (insn.op === "nul") lines.push("leaq .Lxae_null(%rip), %rax", "movabsq $18014398509481984, %r9", "orq %r9, %rax");
@@ -1919,6 +2012,8 @@ function printInsns(insns: Insn[], params: number, mem: (slot: number) => string
       if (insn.dyn) dynShield();
       else if (!insn.proven && !insn.ref) lines.push(...shield);
       lines.push(`movq %rax, ${source(insn.slot)}`);
+      if (xmmLive) floatSlots.add(insn.slot);
+      else floatSlots.delete(insn.slot);
     }
     else if (insn.op === "add") lines.push(`addq ${source(insn.slot)}, %rax`, ...(insn.bare ? [] : ["jo xae_overflow"]));
     else if (insn.op === "sub") lines.push(`subq ${source(insn.slot)}, %rax`, "jo xae_overflow");
@@ -2274,21 +2369,6 @@ function assembleMacX64(selected: { fns: FnEmit[]; main: FnEmit; host: boolean; 
     .replace(/\b(main|xae_[A-Za-z0-9_]+|xaert_[A-Za-z0-9_]+|printf|exit|sqrt|exp|log|tanh)\b/g, "_$1")
     .replace(".section .rodata", ".section __TEXT,__const")
     .replace(".section .note.GNU-stack,\"\",@progbits\n.text", ".section __TEXT,__text,regular,pure_instructions");
-}
-
-function assembleSpirv(selected: { fns: FnEmit[]; main: FnEmit; host: boolean; strs: string[]; names: string[] }): string {
-  const fn = selected.fns[0] ?? selected.main;
-  return [
-    "; SPIR-V compute shader emitted from Xae",
-    "OpCapability Shader",
-    "OpMemoryModel Logical GLSL450",
-    `OpEntryPoint GLCompute %${fn.name} \"${fn.name}\"`,
-    "OpExecutionMode %" + fn.name + " LocalSize 1 1 1",
-    `%void = OpTypeVoid`,
-    `%${fn.name} = OpFunction %void None %void`,
-    "OpFunctionEnd",
-    "",
-  ].join("\n");
 }
 
 export function assemble(selected: { fns: FnEmit[]; main: FnEmit; host: boolean; strs: string[]; names: string[] }): string {
