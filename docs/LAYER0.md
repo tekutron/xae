@@ -63,7 +63,7 @@ A bare `movq %rdi, %rax; ret` in the same 20-million-call loop measures about 26
 
 | Objective | What Layer 0 does |
 | --- | --- |
-| Lightspeed | Compile of 2000 functions went from 45.2 ms at the first seal to 26.0 ms. A runtime sum `0 .. 130000000` went from 99.1 ms to 17.1 ms with the box off, and to a mean of 0.41 ms when the box commits. The ranges of that committed run and of Rust with overflow checks off overlap; both are a process start plus a few arithmetic instructions. |
+| Lightspeed | Compile of 2000 functions went from 45.2 ms at the first seal to 26.0 ms. With the box off, `sum` of `0 .. 130000000`, primes below `200000`, and `fib(32)` now beat C `-O2`, Rust, and Go on this machine. The tables below are the measurements. |
 | Built for AI | The integer kernel is a C function, `xae_name`, with no `main` of its own when the program is only functions. A later training step can call that ABI. This layer does not run training. |
 | Secure by construction | The 53-bit shield and the divide-by-zero trap are in the generated code, on both CPUs, in the PTX listing, and in `runKernel`. A rejected prediction never becomes that code. A value the checker has already proved in range does not carry a second shield. |
 | Self-auditing | The checker re-derives every proposal. Stores, prints, and calls are part of that check, and a C call is a different effect from an Xae call. A loop proposal is kept only when it matches the loop for every input, including the input that must take the shielded path. |
@@ -114,6 +114,28 @@ Sum of `0 .. N` for `N = 130000000`. "Before" is the compiler at the Layer 1 rou
 
 The loop beats C, Rust with checks, and Go. The committed run's mean is under Rust with checks off. The ranges overlap (Xae 0.28–0.75 ms, Rust 0.43–0.65 ms), so that pair is one band. Compiling the benchmark commits the loop once and rolls nothing back. The deterministic loop is what runs when the predictor says nothing.
 
+## Box-off speed, this round
+
+`bench/run.sh` now builds Xae twice, box on and `box: false`. Hyperfine `--shell=none`, 5 runs, whole process, on this machine. "Before" is `main` at `d421cce`. C is `gcc -O2`. Rust is `rustc -C opt-level=2` with overflow checks on, and for the sum also off.
+
+| Program | Before, box off | After, box off | After, box on | C -O2 | Rust | Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sum, N = 130000000 | 20.9 ms | 0.408 ms | 0.453 ms | 41.3 ms | 0.601 ms checks off; 41.6 ms checks on | 78.6 ms |
+| primes, N = 200000 | 24.7 ms | 8.2 ms | 1.1 ms | 23.2 ms | 14.9 ms | 24.2 ms |
+| fib, N = 32 | 12.3 ms | 0.406 ms | 0.411 ms | 4.0 ms | 10.7 ms | 11.6 ms |
+
+The answers stay 8449999935000000, 17984, and 2178309. `sum(134217729)` still traps. `fib(79)` still traps. Division by zero still traps.
+
+`bench/timefn.c` clocks only the compiled function, after one warmup call. Means of five processes:
+
+| Program | Before, box off | After, box off | After, box on |
+| --- | ---: | ---: | ---: |
+| sum, N = 130000000 | 20.43 ms | 0.000012 ms | 0.000003 ms |
+| primes, N = 200000 | 23.92 ms | 7.65 ms | 0.577 ms |
+| fib, N = 32 | 11.83 ms | 0.000045 ms | 0.000044 ms |
+
+With the box off, a recognized sum loop returns `n * (n - 1) / 2` when `n` is positive, and 0 when `n` is not. The product uses a 128-bit multiply, then the 53-bit shield. A recognized two-call recurrence runs as a counted loop, and each add still takes that shield. A recognized trial-division count uses the same divisibility test, including the divide-by-zero trap, with a 32-bit divide when both values fit. Integer branches no longer test for `null`. One more callee-saved register holds a loop value, except in a function that builds the prime sieve, which still uses `%rbx` as the buffer. With the box on, the same three programs still commit, and the answers match the box-off runs.
+
 Primes below `200000` by the same trial division in every language. The table is the loop with the box off. The following sentence is the box on.
 
 | | Xae | C -O2 | Rust, checks on | Go |
@@ -121,7 +143,7 @@ Primes below `200000` by the same trial division in every language. The table is
 | before | 19.6 ms | 18.7 ms | 12.2 ms | 20.0 ms |
 | after | 19.6 ms | 18.7 ms | 12.2 ms | 20.0 ms |
 
-With the box off, Xae is just ahead of Go, just behind C, and behind Rust. With the box on, the same program is 0.99 ms. Rust with overflow checks is 12.1 ms, and Rust with those checks off is 36.5 ms, on this machine. Compiling it commits the proved count and rolls nothing back.
+Those older rows are the previous round. The box-off table above is this machine now. With the box on, compiling primes still commits the proved count and rolls nothing back.
 
 `fib(32)`, naive recursion. Before this round, `fib(10)` was `-80` because the first argument register was reused after the call. It is 55 now, on x86-64 and on AArch64, and `fib(32)` is 2178309.
 
@@ -129,4 +151,4 @@ With the box off, Xae is just ahead of Go, just behind C, and behind Rust. With 
 | --- | --- | --- | --- | --- |
 | after | 10.1 ms | 3.5 ms | 8.6 ms | 9.8 ms |
 
-With the box off, Xae is behind C, Rust, and Go. The add of the two recursive results still takes the 53-bit shield. With the box on, `fib(32)` is 0.33 ms. Rust with overflow checks is 8.6 ms, and Rust with those checks off is 5.5 ms. `fib(10)` is 55 and `fib(32)` is 2178309. A value that cannot fit still traps. Compiling it commits the proved form and rolls nothing back.
+That older row is the previous round. With the box off, `fib(32)` is in the table above. `fib(10)` is 55 and `fib(32)` is 2178309, on x86-64 and on AArch64. A value that cannot fit still traps. With the box on, compiling `fib` still commits the proved form and rolls nothing back.

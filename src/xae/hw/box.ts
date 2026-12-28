@@ -39,6 +39,8 @@ export type Insn =
   | { op: "inrange"; slot: number }
   | { op: "trap" }
   | { op: "stepsum"; acc: number; ind: number; bound: number; head: string }
+  | { op: "sumto" }
+  | { op: "trial" }
   | { op: "pcount"; slot: number; slow: string };
 
 export type Proposal =
