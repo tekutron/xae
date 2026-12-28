@@ -3,7 +3,7 @@
 Xae is pronounced "zay". This file is the language an AI should program against. Two runners accept that language today.
 
 - The full language runs through `executeJs` (and the studio). `is` works here.
-- The native subset runs through `compileMachine` to x86-64, Linux AArch64, or macOS arm64 Mach-O. It is integers, `f64` written with a decimal point, booleans, UTF-8 text, `[1, 2]` lists, `null`, `vec`, `seal`, `guard`, `range`, `extern fn`, and a non-capturing `fn` value. Anything else is a compile error. See the section "Native subset". The Mac commands are in `docs/MACOS.md`.
+- The native subset runs through `compileMachine` to x86-64, Linux AArch64, or macOS arm64 Mach-O. It is integers, `f64` written with a decimal point, booleans, UTF-8 text, `[1, 2]` lists, `null`, `vec`, `seal`, `guard`, `range`, `extern fn`, a non-capturing `fn` value, and float lists with `push`, `len`, and index. Anything else is a compile error. See the section "Native subset". The Mac commands are in `docs/MACOS.md`.
 
 Examples under `examples/` are executed by the test suite. The expected lines are the matching `.out` file.
 

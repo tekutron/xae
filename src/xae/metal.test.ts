@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { compileMachine, runKernel } from "./hw/machine.ts";
+import { runtimeAsm } from "./hw/runtime.ts";
 import { checkMsl, inferenceLibrary } from "./hw/metal.ts";
 import { jsGemmF32, jsGelu, jsRmsnorm, jsSilu, jsSoftmax } from "./numeric.ts";
 
@@ -15,8 +16,10 @@ function inferBin(): string {
   const compiled = compileMachine(source, { box: false });
   if (!compiled.ok) throw new Error(compiled.reason);
   const asm = join(dir, "infer.s");
+  const runtime = join(dir, "runtime.s");
   writeFileSync(asm, compiled.asm);
-  execFileSync("gcc", ["-O2", "-o", bin, asm, "-lm"], { stdio: "pipe" });
+  writeFileSync(runtime, runtimeAsm());
+  execFileSync("gcc", ["-O2", "-o", bin, asm, runtime, "-lm"], { stdio: "pipe" });
   return bin;
 }
 
@@ -36,6 +39,17 @@ describe("metal kernels", () => {
     assert.ok(Math.abs(ran[13] - jsGelu(new Float64Array([0]))[0]) < 1e-6);
     assert.deepEqual(ran.slice(14, 18), [3, 4, 3, 4]);
     assert.equal(ran[18], 0);
+    const armDir = mkdtempSync(join(tmpdir(), "xae-infer-arm-"));
+    const armAsm = join(armDir, "infer.s");
+    const armRuntime = join(armDir, "runtime.s");
+    const armBin = join(armDir, "infer");
+    const armCompiled = compileMachine(readFileSync(join(process.cwd(), "src/xae/hw/infer.xae"), "utf8"), { box: false, target: "arm64" });
+    if (!armCompiled.ok) throw new Error(armCompiled.reason);
+    writeFileSync(armAsm, armCompiled.asm);
+    writeFileSync(armRuntime, runtimeAsm("arm64"));
+    execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", armBin, armAsm, armRuntime, "-lm"], { stdio: "pipe" });
+    const armRan = execFileSync("qemu-aarch64-static", [armBin], { encoding: "utf8" }).trim().split("\n").map(Number);
+    assert.deepEqual(armRan, ran);
     assert.equal(checkMsl(inferenceLibrary()), null);
   });
 

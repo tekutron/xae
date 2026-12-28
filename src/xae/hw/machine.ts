@@ -45,6 +45,7 @@ type HwExpr =
   | { k: "fnptr"; name: string }
   | { k: "callv"; fn: HwExpr; args: HwExpr[] }
   | { k: "math"; name: "sqrt" | "exp" | "log" | "tanh"; x: HwExpr }
+  | { k: "push"; list: HwExpr; x: HwExpr }
   | { k: "name"; name: string }
   | { k: "neg"; x: HwExpr }
   | { k: "not"; x: HwExpr }
@@ -157,6 +158,9 @@ function exprOf(expr: Expr): HwExpr {
     if (!["+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!="].includes(expr.op)) fail(`operator ${expr.op} is outside this hardware subset`);
     const op = expr.op as "+" | "-" | "*" | "/" | "%" | "<" | "<=" | ">" | ">=" | "==" | "!=";
     return { k: "bin", op, l: exprOf(expr.left), r: exprOf(expr.right) };
+  }
+  if (expr.type === "call" && expr.callee.type === "ident" && expr.callee.name === "push" && expr.args.length === 2) {
+    return { k: "push", list: exprOf(expr.args[0]), x: exprOf(expr.args[1]) };
   }
   if (expr.type === "call" && expr.callee.type === "ident" && (expr.callee.name === "sqrt" || expr.callee.name === "exp" || expr.callee.name === "log" || expr.callee.name === "tanh") && expr.args.length === 1) {
     return { k: "math", name: expr.callee.name, x: exprOf(expr.args[0]) };
@@ -498,11 +502,11 @@ export function showFloat(n: number): string {
   return text;
 }
 
-type Wide = number | bigint | { fn: string };
+type Wide = number | bigint | { fn: string } | { list: Wide[] };
 
 function wideProgram(prog: HwProg): boolean {
   const hit = (expr: HwExpr): boolean => {
-    if (expr.k === "fnum" || expr.k === "fnptr" || expr.k === "callv" || expr.k === "math") return true;
+    if (expr.k === "fnum" || expr.k === "fnptr" || expr.k === "callv" || expr.k === "math" || expr.k === "push") return true;
     if (expr.k === "neg" || expr.k === "not" || expr.k === "len" || expr.k === "field") return hit(expr.x);
     if (expr.k === "index") return hit(expr.x) || hit(expr.i);
     if (expr.k === "vec" || expr.k === "list") return expr.items.some(hit);
@@ -542,6 +546,24 @@ function evalWide(prog: HwProg): string[] {
       const v = num(evalE(expr.x, env));
       return expr.name === "sqrt" ? Math.sqrt(v) : expr.name === "exp" ? Math.exp(v) : expr.name === "log" ? Math.log(v) : Math.tanh(v);
     }
+    if (expr.k === "list") return { list: expr.items.map((item) => evalE(item, env)) };
+    if (expr.k === "len") {
+      const v = evalE(expr.x, env);
+      if (!v || typeof v !== "object" || !("list" in v)) throw new Error("len expects a list");
+      return BigInt(v.list.length);
+    }
+    if (expr.k === "index") {
+      const v = evalE(expr.x, env);
+      const i = evalE(expr.i, env);
+      if (!v || typeof v !== "object" || !("list" in v)) throw new Error("index expects a list");
+      return v.list[Number(i)];
+    }
+    if (expr.k === "push") {
+      const v = evalE(expr.list, env);
+      if (!v || typeof v !== "object" || !("list" in v)) throw new Error("push expects a list");
+      v.list.push(evalE(expr.x, env));
+      return v;
+    }
     if (expr.k === "bin") {
       const l = evalE(expr.l, env);
       const r = evalE(expr.r, env);
@@ -564,6 +586,11 @@ function evalWide(prog: HwProg): string[] {
       const bit = expr.op === "<" ? a < b : expr.op === "<=" ? a <= b : expr.op === ">" ? a > b : expr.op === ">=" ? a >= b : expr.op === "==" ? a === b : a !== b;
       return bit ? 1n : 0n;
     }
+    if (expr.k === "call" && expr.name === "len" && expr.args.length === 1) {
+      const v = evalE(expr.args[0], env);
+      if (!v || typeof v !== "object" || !("list" in v)) throw new Error("len expects a list");
+      return BigInt(v.list.length);
+    }
     if (expr.k === "call" || expr.k === "callv") {
       const name = expr.k === "call" ? expr.name : (evalE(expr.fn, env) as { fn: string }).fn;
       const fn = fns.get(name);
@@ -583,6 +610,11 @@ function evalWide(prog: HwProg): string[] {
         lines.push(typeof v === "number" ? showFloat(v) : String(v));
       } else if (stmt.k === "ret") return evalE(stmt.x, env);
       else if (stmt.k === "expr") evalE(stmt.x, env);
+      else if (stmt.k === "setIndex") {
+        const v = evalE(stmt.target, env);
+        if (!v || typeof v !== "object" || !("list" in v)) throw new Error("index expects a list");
+        v.list[Number(evalE(stmt.i, env))] = evalE(stmt.x, env);
+      }
       else if (stmt.k === "if") {
         const c = evalE(stmt.c, env);
         const taken = typeof c === "number" ? c !== 0 : c !== 0n;
@@ -619,6 +651,7 @@ function closed(expr: HwExpr, bound: Set<string>): boolean {
   if (expr.k === "num" || expr.k === "fnum" || expr.k === "fnptr") return true;
   if (expr.k === "name") return bound.has(expr.name);
   if (expr.k === "str" || expr.k === "null") return true;
+  if (expr.k === "push") return closed(expr.list, bound) && closed(expr.x, bound);
   if (expr.k === "neg" || expr.k === "not" || expr.k === "len" || expr.k === "field" || expr.k === "math") return closed(expr.x, bound);
   if (expr.k === "index") return closed(expr.x, bound) && closed(expr.i, bound);
   if (expr.k === "vec" || expr.k === "list") return expr.items.every((item) => closed(item, bound));
@@ -651,9 +684,10 @@ type Ctx = {
   plain: boolean;
   owned: number[];
   closures: Map<string, string>;
+  flists: boolean;
 };
 
-type Kind = "int" | "float" | "fn" | "str" | "vec" | "list" | "seal" | "any";
+type Kind = "int" | "float" | "fn" | "str" | "vec" | "list" | "flist" | "seal" | "any";
 
 function lookupSlot(ctx: Ctx, name: string): number {
   for (let i = ctx.slots.length - 1; i >= 0; i--) {
@@ -701,6 +735,7 @@ function slotOp(op: HwExpr & { k: "bin" }, slot: number): Insn {
 
 function kindOf(expr: HwExpr, ctx: Ctx): Kind {
   if (ctx.plain) return "int";
+  if (expr.k === "push") return "flist";
   if (expr.k === "fnum" || expr.k === "math") return "float";
   if (expr.k === "fnptr") return "fn";
   if (expr.k === "callv") {
@@ -711,13 +746,14 @@ function kindOf(expr: HwExpr, ctx: Ctx): Kind {
   if (expr.k === "num" || expr.k === "not" || expr.k === "len") return "int";
   if (expr.k === "str") return "str";
   if (expr.k === "vec") return "vec";
-  if (expr.k === "list") return "list";
+  if (expr.k === "list") return ctx.flists || expr.items.some((item) => kindOf(item, ctx) === "float") ? "flist" : "list";
   if (expr.k === "null") return "any";
   if (expr.k === "seal") return "seal";
   if (expr.k === "name") return ctx.kinds.get(expr.name) ?? "int";
   if (expr.k === "field") return "any";
   if (expr.k === "index") {
     const t = kindOf(expr.x, ctx);
+    if (t === "flist") return "float";
     if (t === "vec") return "int";
     if (t === "str") return "str";
     return "any";
@@ -846,14 +882,18 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
   }
   if (expr.k === "list") {
     const slot = alloc(ctx);
-    const parts = [...runtime("xaert_list_new", [[{ op: "imm", value: BigInt(expr.items.length) }]], [true], ctx), { op: "store" as const, slot, ref: true }];
+    const floats = kindOf(expr, ctx) === "flist";
+    const parts = [...runtime(floats ? "xaert_flist_new" : "xaert_list_new", [[{ op: "imm", value: BigInt(expr.items.length) }]], [true], ctx), { op: "store" as const, slot, ref: true }];
     expr.items.forEach((item, i) => {
-      const borrowed = kindOf(item, ctx) !== "int" && (item.k === "name" || item.k === "field" || (item.k === "index" && kindOf(item, ctx) !== "str"));
+      const borrowed = !floats && kindOf(item, ctx) !== "int" && kindOf(item, ctx) !== "float" && (item.k === "name" || item.k === "field" || (item.k === "index" && kindOf(item, ctx) !== "str"));
       const value = borrowed ? [...lowerExpr(item, ctx), ...retainInsns()] : lowerExpr(item, ctx);
-      parts.push(...runtime("xaert_list_set", [[{ op: "load", slot }], [{ op: "imm", value: BigInt(i) }], value], [true, true, true], ctx));
+      parts.push(...runtime(floats ? "xaert_flist_set" : "xaert_list_set", [[{ op: "load", slot }], [{ op: "imm", value: BigInt(i) }], value], [true, true, true], ctx));
     });
     parts.push({ op: "load", slot });
     return parts;
+  }
+  if (expr.k === "push") {
+    return callRuntime("xaert_flist_push", [{ expr: expr.list, raw: true }, { expr: expr.x, raw: true }], ctx);
   }
   if (expr.k === "seal") {
     const slot = alloc(ctx);
@@ -1027,7 +1067,7 @@ function placed(expr: HwExpr, ctx: Ctx, tail: Insn[]): Insn[] {
     return [...lowerExpr(expr, ctx), ...out];
   }
   const out =
-    k === "str" || k === "vec" || k === "list" || k === "seal" || k === "any"
+    k === "str" || k === "vec" || k === "list" || k === "flist" || k === "seal" || k === "any"
       ? tail.map((insn) => (insn.op === "store" || insn.op === "say" || insn.op === "ret" ? { ...insn, ...(k === "any" ? { dyn: true } : { ref: true }) } : insn))
       : expr.k === "num" || expr.k === "name" || booleanResult(expr)
         ? provenTail(tail)
@@ -1207,6 +1247,7 @@ function emitStmtList(stmts: HwStmt[], ctx: Ctx, labels: { n: number }, out: Ins
       const prove = ctx.prove === stmt.name && stmt.k === "set" && plusOne(stmt.x, stmt.name);
       if (!ctx.plain) {
         if (stmt.k === "let") ctx.kinds.set(stmt.name, kindOf(stmt.x, ctx));
+        else if (kindOf(stmt.x, ctx) === "float" || kindOf(stmt.x, ctx) === "flist") ctx.kinds.set(stmt.name, kindOf(stmt.x, ctx));
         else if (kindOf(stmt.x, ctx) !== (ctx.kinds.get(stmt.name) ?? "int")) ctx.kinds.set(stmt.name, "any");
         if ((stmt.k === "let" || stmt.k === "set") && stmt.x.k === "fnptr") ctx.closures.set(stmt.name, stmt.x.name);
       }
@@ -1224,7 +1265,7 @@ function emitStmtList(stmts: HwStmt[], ctx: Ctx, labels: { n: number }, out: Ins
         out.push(...placed(stmt.x, ctx, [{ op: "store", slot, ...(prove ? { proven: true } : {}), ...(ref ? { ref: true } : {}) }]));
       }
     } else if (stmt.k === "setIndex") {
-      out.push(...runtime("xaert_set_index", [lowerExpr(stmt.target, ctx), lowerExpr(stmt.i, ctx), lowerExpr(stmt.x, ctx)], [true, false, rawValue(stmt.x, ctx)], ctx));
+      out.push(...runtime("xaert_set_index", [lowerExpr(stmt.target, ctx), lowerExpr(stmt.i, ctx), lowerExpr(stmt.x, ctx)], [true, false, rawValue(stmt.x, ctx) || kindOf(stmt.x, ctx) === "float"], ctx));
     } else if (stmt.k === "setField") {
       out.push(...runtime("xaert_set_field", [lowerExpr(stmt.target, ctx), [symOf(stmt.name, ctx)], lowerExpr(stmt.x, ctx)], [true, true, rawValue(stmt.x, ctx)], ctx));
     } else if (stmt.k === "say") out.push(...placed(stmt.x, ctx, [{ op: "say" }]));
@@ -1236,9 +1277,9 @@ function emitStmtList(stmts: HwStmt[], ctx: Ctx, labels: { n: number }, out: Ins
         const borrowed = stmt.x.k === "name" || stmt.x.k === "field" || (stmt.x.k === "index" && kindOf(stmt.x, ctx) !== "str");
         if (ref && borrowed) out.push(...retainInsns());
         const tmp = alloc(ctx);
-        out.push({ op: "store", slot: tmp, ...(ref ? { ref: true } : {}) });
+        out.push({ op: "store", slot: tmp, ...(ref ? { ref: true } : kindOf(stmt.x, ctx) === "float" || kindOf(stmt.x, ctx) === "fn" ? { proven: true } : {}) });
         for (const slot of ctx.owned) out.push(...dropInsns(slot));
-        out.push({ op: "load", slot: tmp }, { op: "ret", ...(ref ? { ref: true } : {}) });
+        out.push({ op: "load", slot: tmp }, { op: "ret", ...(ref ? { ref: true } : kindOf(stmt.x, ctx) === "float" || kindOf(stmt.x, ctx) === "fn" ? { proven: true } : {}) });
         ctx.scratch -= 1;
       }
     }
@@ -1423,6 +1464,7 @@ function touchesFloat(list: HwStmt[]): boolean {
     if (expr.k === "neg" || expr.k === "not" || expr.k === "len" || expr.k === "field") return note(expr.x);
     if (expr.k === "index") return note(expr.x) || note(expr.i);
     if (expr.k === "and" || expr.k === "or" || expr.k === "bin") return note(expr.l) || note(expr.r);
+    if (expr.k === "push") return true;
     if (expr.k === "call" || expr.k === "callv") return expr.args.some(note) || (expr.k === "callv" && note(expr.fn));
     return false;
   };
@@ -1440,6 +1482,7 @@ function touchesData(list: HwStmt[]): boolean {
     if (expr.k === "neg" || expr.k === "not") return note(expr.x);
     if (expr.k === "and" || expr.k === "or" || expr.k === "bin") return note(expr.l) || note(expr.r);
     if (expr.k === "call") return expr.args.some(note);
+    if (expr.k === "push") return true;
     if (expr.k === "callv") return true;
     return false;
   };
@@ -1552,20 +1595,86 @@ function select(prog: HwProg, box: boolean, bag?: SurveyBag, oracle: Oracle = ma
   };
   scanStmts(prog.main);
   for (const fn of prog.fns) scanStmts(fn.body);
+  const floatList = (expr: HwExpr): boolean => expr.k === "list" && expr.items.some((item) => item.k === "fnum" || (item.k === "bin" && (item.l.k === "fnum" || item.r.k === "fnum")));
+  const ctxFloatList = floatList;
+  const markLists = (expr: HwExpr) => {
+    if (expr.k === "call") {
+      const fn = prog.fns.find((item) => item.name === expr.name);
+      expr.args.forEach((arg, i) => {
+        if (fn && floatList(arg)) floatParams.add(`${fn.name}:${fn.params[i]}:list`);
+      });
+      expr.args.forEach(markLists);
+    }
+    if (expr.k === "push") {
+      markLists(expr.list);
+      markLists(expr.x);
+    }
+    if (expr.k === "bin" || expr.k === "and" || expr.k === "or") {
+      markLists(expr.l);
+      markLists(expr.r);
+    }
+    if (expr.k === "index") {
+      markLists(expr.x);
+      markLists(expr.i);
+    }
+  };
+  const markListStmts = (list: HwStmt[]) => {
+    for (const stmt of list) {
+      if (stmt.k === "let" || stmt.k === "set" || stmt.k === "say" || stmt.k === "ret" || stmt.k === "expr") markLists(stmt.x);
+      if (stmt.k === "if") {
+        markLists(stmt.c);
+        markListStmts(stmt.t);
+        markListStmts(stmt.e);
+      }
+      if (stmt.k === "while") {
+        markLists(stmt.c);
+        markListStmts(stmt.body);
+      }
+    }
+  };
+  markListStmts(prog.main);
+  for (const fn of prog.fns) markListStmts(fn.body);
+  const floatExpr = (expr: HwExpr, owner: string | null): boolean => {
+    if (expr.k === "fnum" || expr.k === "math") return true;
+    if (expr.k === "name" && owner !== null && floatParams.has(`${owner}:${expr.name}`)) return true;
+    if (expr.k === "bin" || expr.k === "and" || expr.k === "or") return floatExpr(expr.l, owner) || floatExpr(expr.r, owner);
+    if (expr.k === "neg") return floatExpr(expr.x, owner);
+    if (expr.k === "index") return true;
+    return false;
+  };
+  const closureNames = new Map<string, string>();
+  const noteClosure = (list: HwStmt[]) => {
+    for (const stmt of list) {
+      if ((stmt.k === "let" || stmt.k === "set") && stmt.x.k === "fnptr") closureNames.set(stmt.name, stmt.x.name);
+      if (stmt.k === "if") {
+        noteClosure(stmt.t);
+        noteClosure(stmt.e);
+      }
+      if (stmt.k === "while") noteClosure(stmt.body);
+    }
+  };
+  noteClosure(prog.main);
+  for (const fn of prog.fns) noteClosure(fn.body);
   for (let pass = 0; pass < 6; pass++) {
     const mark = (expr: HwExpr, owner: string | null) => {
+      if (expr.k === "callv" && expr.fn.k === "name") {
+        const target = closureNames.get(expr.fn.name) ?? expr.fn.name;
+        const fn = prog.fns.find((item) => item.name === target);
+        expr.args.forEach((arg, i) => {
+          if (fn && floatExpr(arg, owner)) floatParams.add(`${fn.name}:${fn.params[i]}`);
+        });
+      }
       if (expr.k === "call") {
         const fn = prog.fns.find((item) => item.name === expr.name);
         expr.args.forEach((arg, i) => {
           if (!fn) return;
-          const fromFloat = arg.k === "name" && owner !== null && floatParams.has(`${owner}:${arg.name}`);
-          if (fromFloat) floatParams.add(`${fn.name}:${fn.params[i]}`);
+          if (floatExpr(arg, owner)) floatParams.add(`${fn.name}:${fn.params[i]}`);
         });
       }
       if (expr.k === "callv" && expr.fn.k === "fnptr") {
         const fn = prog.fns.find((item) => item.name === (expr.fn as { k: "fnptr"; name: string }).name);
         expr.args.forEach((arg, i) => {
-          if (fn && arg.k === "fnum") floatParams.add(`${fn.name}:${fn.params[i]}`);
+          if (fn && floatExpr(arg, owner)) floatParams.add(`${fn.name}:${fn.params[i]}`);
         });
       }
     };
@@ -1579,8 +1688,8 @@ function select(prog: HwProg, box: boolean, bag?: SurveyBag, oracle: Oracle = ma
         if (stmt.k === "while") walk(stmt.body, owner);
       }
     };
+    walk(prog.main, null);
     for (const fn of prog.fns) {
-      if (touchesFloat(fn.body)) fn.params.forEach((param) => floatParams.add(`${fn.name}:${param}`));
       walk(fn.body, fn.name);
     }
   }
@@ -1590,13 +1699,24 @@ function select(prog: HwProg, box: boolean, bag?: SurveyBag, oracle: Oracle = ma
     const see = (expr: HwExpr) => {
       const t = kindGuess(expr, fnKinds);
       if (t !== "int") k = t;
-      if (expr.k === "bin" && (expr.l.k === "name" && floatParams.has(`${fn.name}:${expr.l.name}`) || expr.r.k === "name" && floatParams.has(`${fn.name}:${expr.r.name}`))) k = "float";
+      if (expr.k === "fnum" || expr.k === "math") k = "float";
+      if (expr.k === "index") {
+        see(expr.x);
+        if (expr.x.k === "name" && floatParams.has(`${fn.name}:${expr.x.name}:list`)) k = "float";
+      }
+      if (expr.k === "bin" || expr.k === "and" || expr.k === "or") {
+        see(expr.l);
+        see(expr.r);
+      }
+      if (expr.k === "name" && floatParams.has(`${fn.name}:${expr.name}:list`)) k = "flist";
+      if (expr.k === "list" && (ctxFloatList(expr) || fn.params.some((param) => floatParams.has(`${fn.name}:${param}:list`)))) k = "flist";
+      if (expr.k === "push") k = "flist";
     };
     const scan = (list: HwStmt[]) => {
       for (const stmt of list) {
         if (stmt.k === "ret") {
           see(stmt.x);
-          if (stmt.x.k === "name") k = "any";
+          if (stmt.x.k === "name" && k === "int") k = "any";
         }
         else if (stmt.k === "if") {
           scan(stmt.t);
@@ -1605,13 +1725,19 @@ function select(prog: HwProg, box: boolean, bag?: SurveyBag, oracle: Oracle = ma
       }
     };
     scan(fn.body);
+    const returnsList = fn.body.some((stmt) => stmt.k === "ret" && (stmt.x.k === "list" || stmt.x.k === "push" || (stmt.x.k === "name" && fn.body.some((item) => (item.k === "let" || item.k === "set") && item.name === (stmt.x.k === "name" ? stmt.x.name : "") && (item.x.k === "list" || item.x.k === "push")))));
+    if (returnsList && (touchesFloat(fn.body) || fn.params.some((param) => floatParams.has(`${fn.name}:${param}:list`)))) k = "flist";
+    else if (!returnsList && touchesFloat(fn.body)) k = "float";
     fnKinds.set(fn.name, k);
   }
   const one = (name: string, params: string[], body: HwStmt[]): FnEmit => {
-    const plain = !touchesData(body) && !params.some((param) => floatParams.has(`${name}:${param}`));
+    const plain = !touchesData(body) && !params.some((param) => floatParams.has(`${name}:${param}`) || floatParams.has(`${name}:${param}:list`));
     const kinds = new Map<string, Kind>();
-    if (!plain) params.forEach((param) => kinds.set(param, paramIsRef(body, param) ? "any" : touchesFloat(body) || floatParams.has(`${name}:${param}`) ? "float" : "int"));
-    const ctx: Ctx = { slots: [], cursor: 0, nLocals: 0, scratch: 0, scratchHigh: 0, trace, box, fns, bag, predict: oracle, labels, prove: null, strs, names, kinds, fnKinds, plain, owned: [], closures: new Map() };
+    if (!plain) params.forEach((param) => {
+      const kind = floatParams.has(`${name}:${param}:list`) ? "flist" : paramIsRef(body, param) ? "any" : floatParams.has(`${name}:${param}`) ? "float" : "int";
+      kinds.set(param, kind);
+    });
+    const ctx: Ctx = { slots: [], cursor: 0, nLocals: 0, scratch: 0, scratchHigh: 0, trace, box, fns, bag, predict: oracle, labels, prove: null, strs, names, kinds, fnKinds, plain, owned: [], closures: new Map(), flists: touchesFloat(body) || params.some((param) => floatParams.has(`${name}:${param}:list`)) };
     ctx.slots = [new Map()];
     for (const param of params) bind(ctx, param);
     countLocals(body, ctx);
@@ -1660,7 +1786,7 @@ function select(prog: HwProg, box: boolean, bag?: SurveyBag, oracle: Oracle = ma
         chosen = sealed.value;
       }
     }
-    const refs = params.flatMap((param, i) => (kinds.get(param) === "any" ? [i] : []));
+    const refs = params.flatMap((param, i) => (kinds.get(param) === "any" || kinds.get(param) === "flist" || kinds.get(param) === "list" ? [i] : []));
     const wide = chosen.some((insn) => insn.op === "fimm" || insn.op === "fadd" || insn.op === "fnptr" || insn.op === "callptr" || insn.op === "i2f");
     return { name, params: params.length, locals: frameLocals, scratch: ctx.scratchHigh, insns: chosen, refs, plain, raw: runtimeMode || wide };
   };
@@ -1677,6 +1803,7 @@ function select(prog: HwProg, box: boolean, bag?: SurveyBag, oracle: Oracle = ma
 function kindGuess(expr: HwExpr, fnKinds: Map<string, Kind>): Kind {
   if (expr.k === "str") return "str";
   if (expr.k === "vec") return "vec";
+  if (expr.k === "push") return "flist";
   if (expr.k === "list") return "list";
   if (expr.k === "null") return "any";
   if (expr.k === "seal") return "seal";

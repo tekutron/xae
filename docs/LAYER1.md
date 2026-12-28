@@ -71,7 +71,7 @@ Known bugs:
 
 The argument-register bug is fixed. A recursive call no longer reads its first argument from a caller-saved register after the call returns. `fib(10)` is 55 on x86-64 and on AArch64, and `fib(32)` is 2178309. The speed of that function, and of the integer sum, is recorded in `docs/LAYER0.md`.
 
-`examples/hw/utf8.xae`, `examples/hw/list.xae`, and `examples/hw/null.xae` cover text, lists, and `null` on both Linux CPUs. `examples/hw/float.xae` covers `f64` arithmetic, `sqrt`, and a non-capturing closure.
+`examples/hw/utf8.xae`, `examples/hw/list.xae`, and `examples/hw/null.xae` cover text, lists, and `null` on both Linux CPUs. `examples/hw/float.xae` covers `f64` arithmetic, `sqrt`, and a non-capturing closure. `examples/hw/kernels.xae` multiplies two float lists and prints `19` and `50`.
 
 `compileMachine(source, { target: "aarch64-macos" })` prints the same program as an Apple arm64 Mach-O listing. This machine checks the object with `llvm-objdump` and `llvm-readobj` and links it with `ld64.lld`. It does not run it. The commands that do run it are in `docs/MACOS.md`.
 

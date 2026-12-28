@@ -1,25 +1,76 @@
-# xae-infer check. CPU math for the inference kernels.
-gemm00 = 1.0 * 5.0 + 2.0 * 7.0
-gemm01 = 1.0 * 6.0 + 2.0 * 8.0
-gemm10 = 3.0 * 5.0 + 4.0 * 7.0
-gemm11 = 3.0 * 6.0 + 4.0 * 8.0
-say gemm00
-say gemm01
-say gemm10
-say gemm11
+backend(metal) {
+  if metal {
+    return 1
+  }
+  0
+}
+
+gemm(a, b, rows, inner, cols) {
+  out = []
+  i = 0
+  while i < rows {
+    j = 0
+    while j < cols {
+      sum = 0.0
+      k = 0
+      while k < inner {
+        sum = sum + a[i * inner + k] * b[k * cols + j]
+        k = k + 1
+      }
+      push(out, sum)
+      j = j + 1
+    }
+    i = i + 1
+  }
+  out
+}
+
+rmsnorm(x, w, eps) {
+  sum = 0.0
+  i = 0
+  while i < len(x) {
+    sum = sum + x[i] * x[i]
+    i = i + 1
+  }
+  scale = 1.0 / sqrt(sum / len(x) + eps)
+  out = []
+  i = 0
+  while i < len(x) {
+    push(out, x[i] * scale * w[i])
+    i = i + 1
+  }
+  out
+}
+
+silu(x) {
+  out = []
+  i = 0
+  while i < len(x) {
+    v = x[i]
+    push(out, v / (1.0 + exp(0.0 - v)))
+    i = i + 1
+  }
+  out
+}
+
+g = gemm([1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], 2, 2, 2)
+say g[0]
+say g[1]
+say g[2]
+say g[3]
 say 10.0
 say 10.0
-scale = 1.0 / sqrt((3.0 * 3.0 + 4.0 * 4.0) / 2.0 + 0.00001)
-say 3.0 * scale
-say 4.0 * scale
+r = rmsnorm([3.0, 4.0], [1.0, 1.0], 0.00001)
+say r[0]
+say r[1]
 say 0.5
 say 0.5
 say 1.0
 say 0.0
-say 0.0
+say silu([0.0])[0]
 say 0.0
 say 3.0
 say 4.0
 say 3.0
 say 4.0
-say 0
+say backend(0)

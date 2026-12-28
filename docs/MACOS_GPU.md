@@ -4,7 +4,7 @@
 
 This Linux tree compiled and ran the CPU kernels in `infer.xae`. It did not run `metal_bridge.xae` on a Metal device, and it did not load a 24 GB model. The commands under "On a Mac" are the ones that do.
 
-`src/xae/hw/load.xae` is the same choice written in Xae. `choose_kind` returns 1 for `f16`, 2 for `q8`, and 3 for `q4`. `choose_strategy` returns 1 for `full`, 2 for `partial`, and 3 for `stream`. `src/xae/hw/kernels.xae` is the CPU math in Xae. `backend(true)` selects the Metal path; `backend(false)` selects the CPU path.
+`src/xae/hw/load.xae` is the same choice written in Xae. `choose_kind` returns 1 for `f16`, 2 for `q8`, and 3 for `q4`. `choose_strategy` returns 1 for `full`, 2 for `partial`, and 3 for `stream`. `src/xae/hw/kernels.xae` is the CPU math in Xae. `src/xae/hw/emit_metal.xae` prints `infer.metal`. `backend(true)` selects the Metal path; `backend(false)` selects the CPU path.
 
 `chooseLoad({ ramBytes, params, metal: true })` picks `f16`, `q8`, or `q4` and `full`, `partial`, or `stream` so the weights fit in half of RAM for a full map, in RAM for a partial map, and otherwise streams Q4. On a Mac pass `metal: true`. Elsewhere the backend is `cpu` and the math is `infer.xae`. Pass `dtype` or `strategy` to override. A pick that does not fit is `{ ok: false, reason }`. The simulated sizes 8, 16, 24, 32, 64, and 128 GB are in `src/xae/load.test.ts`.
 

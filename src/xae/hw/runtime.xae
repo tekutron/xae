@@ -226,7 +226,9 @@ xaert_len(v) {
   if kind != 1 {
     if kind != 2 {
       if kind != 4 {
-        sys_quit(1)
+        if kind != 6 {
+          sys_quit(1)
+        }
       }
     }
   }
@@ -261,6 +263,10 @@ xaert_index(obj, i) {
     s = slot_at(i, n)
     return ld64(h + 16 + s * 8)
   }
+  if kind == 6 {
+    s = slot_at(i, n)
+    return ld64(ld64(h + 24) + s * 8)
+  }
   if kind == 1 {
     s = slot_at(i, n)
     p = h + 16
@@ -292,6 +298,11 @@ xaert_set_index(obj, i, value) {
   h = raw_of(obj)
   kind = ld64(h)
   n = ld64(h + 8)
+  if kind == 6 {
+    s = slot_at(i, n)
+    st64(ld64(h + 24) + s * 8, value)
+    return 0
+  }
   if kind == 4 {
     s = slot_at(i, n)
     next = value
@@ -866,6 +877,66 @@ xaert_devmap(op) {
   sys_commit(p, page)
   st8(p, 1)
   1
+}
+
+xaert_flist_new(n) {
+  if n < 0 {
+    sys_quit(1)
+  }
+  if n > 100000 {
+    sys_quit(1)
+  }
+  cap = n
+  if cap < 4 {
+    cap = 4
+  }
+  h = bump(32)
+  data = bump(cap * 8)
+  st64(h, 6)
+  st64(h + 8, n)
+  st64(h + 16, cap)
+  st64(h + 24, data)
+  i = 0
+  while i < n {
+    st64(data + i * 8, 0)
+    i = i + 1
+  }
+  tag_of(h)
+}
+
+xaert_flist_set(obj, i, value) {
+  h = raw_of(obj)
+  n = ld64(h + 8)
+  if i < 0 {
+    sys_quit(1)
+  }
+  if i >= n {
+    sys_quit(1)
+  }
+  st64(ld64(h + 24) + i * 8, value)
+  obj
+}
+
+xaert_flist_push(obj, value) {
+  h = raw_of(obj)
+  n = ld64(h + 8)
+  cap = ld64(h + 16)
+  data = ld64(h + 24)
+  if n >= cap {
+    next = cap * 2
+    grown = bump(next * 8)
+    i = 0
+    while i < n {
+      st64(grown + i * 8, ld64(data + i * 8))
+      i = i + 1
+    }
+    data = grown
+    st64(h + 16, next)
+    st64(h + 24, data)
+  }
+  st64(data + n * 8, value)
+  st64(h + 8, n + 1)
+  obj
 }
 
 xaert_layer(n) {
