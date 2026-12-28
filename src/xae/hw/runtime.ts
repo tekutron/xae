@@ -6,7 +6,7 @@ import { compileMachine } from "./machine.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** Compile the Xae runtime for one target and append the machine helpers. */
-export function runtimeAsm(target?: "arm64" | "aarch64-macos"): string {
+export function runtimeAsm(target?: "arm64" | "aarch64-macos" | "riscv64-linux"): string {
   const source = readFileSync(join(here, "runtime.xae"), "utf8");
   const compiled = compileMachine(source, { box: false, runtime: true, target });
   if (!compiled.ok) throw new Error(compiled.reason);
@@ -18,7 +18,7 @@ export function runtimeAsm(target?: "arm64" | "aarch64-macos"): string {
   return `${body}\n${helpers(target)}\n`;
 }
 
-function stripRuntime(asm: string, target?: "arm64" | "aarch64-macos"): string {
+function stripRuntime(asm: string, target?: "arm64" | "aarch64-macos" | "riscv64-linux"): string {
   if (target === "aarch64-macos") {
     const cut = asm.indexOf(".globl _xae_overflow");
     return cut >= 0 ? asm.slice(0, cut) : asm;
@@ -30,11 +30,130 @@ function stripRuntime(asm: string, target?: "arm64" | "aarch64-macos"): string {
   return end >= 0 ? head.slice(0, end) : cut >= 0 ? asm.slice(0, cut) : head;
 }
 
-function helpers(target?: "arm64" | "aarch64-macos"): string {
+function helpers(target?: "arm64" | "aarch64-macos" | "riscv64-linux"): string {
   if (target === "aarch64-macos") return MAC_HELPERS;
   if (target === "arm64") return ARM_HELPERS;
+  if (target === "riscv64-linux") return RV_HELPERS;
   return X64_HELPERS;
 }
+
+const RV_HELPERS = `
+.bss
+.balign 8
+.Lxae_rt_state:
+  .skip 8192
+.text
+.globl xae_sys_state
+xae_sys_state:
+  lla a0, .Lxae_rt_state
+  ret
+.globl xae_sys_page
+xae_sys_page:
+  addi sp, sp, -16
+  sd ra, 8(sp)
+  li a0, 30
+  call sysconf
+  ld ra, 8(sp)
+  addi sp, sp, 16
+  ret
+.globl xae_sys_ram
+xae_sys_ram:
+  addi sp, sp, -144
+  sd ra, 136(sp)
+  mv a0, sp
+  call sysinfo
+  ld t0, 32(sp)
+  lw t1, 104(sp)
+  mul a0, t0, t1
+  ld ra, 136(sp)
+  addi sp, sp, 144
+  ret
+.globl xae_sys_map
+xae_sys_map:
+  mv a1, a0
+  li a0, 0
+  li a2, 0
+  li a3, 34
+  li a4, -1
+  li a5, 0
+  li a7, 222
+  ecall
+  ret
+.globl xae_sys_commit
+xae_sys_commit:
+  li a2, 3
+  li a7, 226
+  ecall
+  ret
+.globl xae_ld64
+xae_ld64:
+  ld a0, 0(a0)
+  ret
+.globl xae_st64
+xae_st64:
+  sd a1, 0(a0)
+  li a0, 0
+  ret
+.globl xae_ld8
+xae_ld8:
+  lbu a0, 0(a0)
+  ret
+.globl xae_st8
+xae_st8:
+  sb a1, 0(a0)
+  li a0, 0
+  ret
+.globl xae_sys_out
+xae_sys_out:
+  mv a2, a1
+  mv a1, a0
+  li a0, 1
+  li a7, 64
+  ecall
+  ret
+.globl xae_sys_err
+xae_sys_err:
+  mv a2, a1
+  mv a1, a0
+  li a0, 2
+  li a7, 64
+  ecall
+  ret
+.globl xae_sys_quit
+xae_sys_quit:
+  li a7, 93
+  ecall
+.globl xae_sys_flush
+xae_sys_flush:
+  addi sp, sp, -16
+  sd ra, 8(sp)
+  li a0, 0
+  call fflush
+  ld ra, 8(sp)
+  addi sp, sp, 16
+  ret
+.globl xae_sys_pid
+xae_sys_pid:
+  li a7, 172
+  ecall
+  ret
+.globl xae_band
+xae_band:
+  and a0, a0, a1
+  ret
+.globl xae_bor
+xae_bor:
+  or a0, a0, a1
+  ret
+.globl xae_shr
+xae_shr:
+  srl a0, a0, a1
+  ret
+.globl xae_shl
+xae_shl:
+  sll a0, a0, a1
+  ret
+`;
 
 const X64_HELPERS = `
 .bss

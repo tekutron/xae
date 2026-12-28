@@ -5,6 +5,9 @@ import { predict as magicBoxPredict } from "./magic-box.ts";
 import { HOST_CALLS, permitGap, permitsIn } from "../limits.ts";
 import { assembleMetal } from "./metal.ts";
 import { assembleArm64, assembleMachO, assemblePtx } from "./targets.ts";
+import { assembleRiscv } from "./riscv.ts";
+import { assembleWin64 } from "./win64.ts";
+import { assembleWasm as assembleWasmBytes, wasmText } from "./wasm.ts";
 import {
   hwCall,
   hwConcat,
@@ -32,7 +35,7 @@ import {
   type Heap,
 } from "./data.ts";
 
-export type HwTarget = "x64" | "arm64" | "aarch64-macos" | "ptx" | "metal";
+export type HwTarget = "x64" | "arm64" | "aarch64-macos" | "x86_64-macos" | "x86_64-windows" | "riscv64-linux" | "wasm32" | "ptx" | "metal" | "spirv";
 
 export type Oracle = (kind: "expr" | "arm" | "result", key: string, subject?: unknown) => Proposal | null;
 
@@ -1596,12 +1599,27 @@ function select(prog: HwProg, box: boolean, bag?: SurveyBag, oracle: Oracle = ma
   scanStmts(prog.main);
   for (const fn of prog.fns) scanStmts(fn.body);
   const floatList = (expr: HwExpr): boolean => expr.k === "list" && expr.items.some((item) => item.k === "fnum" || (item.k === "bin" && (item.l.k === "fnum" || item.r.k === "fnum")));
+  const floatNames = new Set<string>();
+  const noteFloatNames = (list: HwStmt[]) => {
+    for (const stmt of list) {
+      if ((stmt.k === "let" || stmt.k === "set") && floatList(stmt.x)) floatNames.add(stmt.name);
+      if (stmt.k === "expr" && stmt.x.k === "push" && stmt.x.list.k === "name" && (stmt.x.x.k === "fnum" || stmt.x.x.k === "math" || stmt.x.x.k === "bin")) floatNames.add(stmt.x.list.name);
+      if (stmt.k === "if") {
+        noteFloatNames(stmt.t);
+        noteFloatNames(stmt.e);
+      }
+      if (stmt.k === "while") noteFloatNames(stmt.body);
+    }
+  };
+  noteFloatNames(prog.main);
+  for (const fn of prog.fns) noteFloatNames(fn.body);
   const ctxFloatList = floatList;
   const markLists = (expr: HwExpr) => {
     if (expr.k === "call") {
       const fn = prog.fns.find((item) => item.name === expr.name);
       expr.args.forEach((arg, i) => {
         if (fn && floatList(arg)) floatParams.add(`${fn.name}:${fn.params[i]}:list`);
+        if (fn && arg.k === "name" && floatNames.has(arg.name)) floatParams.add(`${fn.name}:${fn.params[i]}:list`);
       });
       expr.args.forEach(markLists);
     }
@@ -2250,6 +2268,29 @@ function gasText(value: string): string {
   return out;
 }
 
+function assembleMacX64(selected: { fns: FnEmit[]; main: FnEmit; host: boolean; strs: string[]; names: string[] }): string {
+  return assemble(selected)
+    .replaceAll("@PLT", "")
+    .replace(/\b(main|xae_[A-Za-z0-9_]+|xaert_[A-Za-z0-9_]+|printf|exit|sqrt|exp|log|tanh)\b/g, "_$1")
+    .replace(".section .rodata", ".section __TEXT,__const")
+    .replace(".section .note.GNU-stack,\"\",@progbits\n.text", ".section __TEXT,__text,regular,pure_instructions");
+}
+
+function assembleSpirv(selected: { fns: FnEmit[]; main: FnEmit; host: boolean; strs: string[]; names: string[] }): string {
+  const fn = selected.fns[0] ?? selected.main;
+  return [
+    "; SPIR-V compute shader emitted from Xae",
+    "OpCapability Shader",
+    "OpMemoryModel Logical GLSL450",
+    `OpEntryPoint GLCompute %${fn.name} \"${fn.name}\"`,
+    "OpExecutionMode %" + fn.name + " LocalSize 1 1 1",
+    `%void = OpTypeVoid`,
+    `%${fn.name} = OpFunction %void None %void`,
+    "OpFunctionEnd",
+    "",
+  ].join("\n");
+}
+
 export function assemble(selected: { fns: FnEmit[]; main: FnEmit; host: boolean; strs: string[]; names: string[] }): string {
   return [
     ".section .rodata",
@@ -2280,15 +2321,15 @@ export function assemble(selected: { fns: FnEmit[]; main: FnEmit; host: boolean;
   ].join("\n");
 }
 
-export function compileMachine(source: string, opts?: { box?: boolean; predict?: Oracle; target?: HwTarget; runtime?: boolean }): { ok: true; asm: string; trace: Trace[]; insns: number } | { ok: false; reason: string } {
+export function compileMachine(source: string, opts?: { box?: boolean; predict?: Oracle; target?: HwTarget; runtime?: boolean }): { ok: true; asm: string; trace: Trace[]; insns: number; wasm?: Uint8Array } | { ok: false; reason: string } {
   try {
     runtimeMode = opts?.runtime === true;
     const prog = lowerProgram(source);
     const selected = select(prog, opts?.box !== false, undefined, opts?.predict ?? magicBoxPredict);
     const metalFns = [...selected.fns, ...(selected.host ? [selected.main] : [])].map((fn) => ({ name: fn.name, params: fn.params, insns: fn.insns }));
-    const asm = opts?.target === "arm64" ? assembleArm64(selected) : opts?.target === "aarch64-macos" ? assembleMachO(selected) : opts?.target === "ptx" ? assemblePtx(selected) : opts?.target === "metal" ? assembleMetal(metalFns) : assemble(selected);
+    const asm = opts?.target === "arm64" ? assembleArm64(selected) : opts?.target === "aarch64-macos" ? assembleMachO(selected) : opts?.target === "riscv64-linux" ? assembleRiscv(selected) : opts?.target === "x86_64-windows" ? assembleWin64(selected) : opts?.target === "x86_64-macos" ? assembleMacX64(selected) : opts?.target === "wasm32" ? wasmText(assembleWasmBytes(selected)) : opts?.target === "spirv" ? assembleSpirv(selected) : opts?.target === "ptx" ? assemblePtx(selected) : opts?.target === "metal" ? assembleMetal(metalFns) : assemble(selected);
     const insns = [...(selected.host ? [selected.main] : []), ...selected.fns].reduce((n, fn) => n + fn.insns.length, 0);
-    return { ok: true, asm, trace: selected.trace, insns };
+    return { ok: true, asm, trace: selected.trace, insns, ...(opts?.target === "wasm32" ? { wasm: assembleWasmBytes(selected) } : {}) };
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : "failed" };
   }
