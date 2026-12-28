@@ -14,6 +14,8 @@ Xae (pronounced "zay") is the language. Start here, then open the doc that match
 - src/xae/hw/infer.xae — CPU inference check
 - src/xae/port/numeric.xae — numeric demo
 - examples/hw/float.xae — native f64 and a non-capturing closure
+- examples/hw/kernels.xae — native float-list gemm
+- src/xae/hw/emit_metal.xae — prints the Metal inference library
 - AGENTS.md — how to build, test, run, and change the compiler
 - examples/ — programs the test suite runs. A documented program that stops compiling fails the suite
 - bench/run.sh — reproducible timings against C, Rust, and Go
