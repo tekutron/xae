@@ -1,0 +1,2 @@
+permit memory
+say mem(8388608) > 0

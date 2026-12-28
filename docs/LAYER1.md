@@ -22,7 +22,7 @@ The hardware subset now builds and uses three values, on x86-64 and on AArch64, 
 
 A reference is a pointer with bit 54 set. A safe integer never has that shape, so the integer shield and the integer call loops are unchanged. Values that are references skip that shield. `say` of a reference goes through one small routine; `say` of an integer still prints with `printf`. A program that stays on integers does not call that routine.
 
-Both CPUs link the same bump heap. It is one buffer and a cursor. Collection is not in this round. `runKernel` runs the same operations on the checked instruction list, so a vector result can be checked without a GPU.
+Both CPUs link the Xae runtime in `src/xae/hw/runtime.xae`. The heap grows with the host RAM. `runKernel` runs the same operations on the checked instruction list, so a vector result can be checked without a GPU.
 
 ## Times
 
@@ -54,7 +54,9 @@ The integer path does not walk the new value code. The loop and the compile stay
 
 Done: text, `vec`, `seal`, `guard` with and without a message, and `for i in range` with a constant or a runtime step. x86-64 and AArch64 run them. The reference interpreter is the check. `runKernel` runs the same instruction list. Against `5ce05bc`, `say sum(2000000)` went from 3.36 ms to 3.08 ms. The 2000-function compile stayed on 6007 IR ops.
 
-A value that dies is returned to a free list. The heap is a reserved region whose ceiling is one quarter of the host's RAM (`hw.memsize` on macOS, `sysinfo` on Linux). Pages are committed as values are allocated. A loop that builds a temporary `vec` and drops it each pass reuses those pages. Values that are still held must fit under that ceiling. Past it the runtime stops with `out of memory` and does not write past the reservation.
+A value that dies is returned to a free list. The heap is a reserved region whose ceiling is one quarter of the host's RAM (`hw.memsize` on macOS, `sysinfo` on Linux). Pages are committed as values are allocated. A loop that builds a temporary `vec` and drops it each pass reuses those pages. Values that are still held must fit under that ceiling. Past it the runtime stops and does not write past the reservation. The allocator, the text, vector, list, and record routines, and `say` of those values are Xae in `src/xae/hw/runtime.xae`. `examples/hw/grow.xae` asks for 8388608 bytes and prints `1`.
+
+`src/xae/hw/load.xae` is the RAM-adaptive loader, in Xae, and it runs on x86-64 and AArch64. `src/xae/hw/kernels.xae` is the CPU inference math in Xae. The native subset is still integers, so those kernels run in the full language. `backend(metal)` returns 1 when the caller asks for Metal and 0 otherwise. The remaining non-Xae files are listed in `docs/NONXAE.md`.
 
 Done since the heap reclaim: UTF-8 text (`len` counts code points), the bracket list `[1, 2]` as its own value (`say` prints `[1, 2, 3]`, distinct from `vec`), and `null`. `null` is false in `if`, `while`, and `guard`. `null == null` is 1. `null == 0` is 0. Zero is still false here.
 

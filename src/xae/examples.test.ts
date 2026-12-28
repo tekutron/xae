@@ -7,9 +7,14 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { executeJs } from "./jsrun.ts";
 import { compileMachine, reference } from "./hw/machine.ts";
+import { runtimeAsm } from "./hw/runtime.ts";
 
 const root = join(process.cwd(), "examples");
-const runtime = join(process.cwd(), "src/xae/hw/heap.c");
+const runtimeDir = mkdtempSync(join(tmpdir(), "xae-rt-"));
+const runtimeX64 = join(runtimeDir, "runtime-x64.s");
+const runtimeArm = join(runtimeDir, "runtime-arm.s");
+writeFileSync(runtimeX64, runtimeAsm());
+writeFileSync(runtimeArm, runtimeAsm("arm64"));
 
 function linesOf(text: string): string[] {
   const lines = text.split("\n");
@@ -34,11 +39,11 @@ function runNative(asm: string, target: "x64" | "arm64"): { status: number | nul
   writeFileSync(join(dir, "prog.s"), asm);
   const bin = join(dir, "prog");
   if (target === "arm64") {
-    execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtime], { stdio: "pipe" });
+    execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtimeArm], { stdio: "pipe" });
     const ran = spawnSync("qemu-aarch64-static", [bin], { encoding: "utf8" });
     return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "" };
   }
-  execFileSync("gcc", ["-o", bin, join(dir, "prog.s"), runtime], { stdio: "pipe" });
+  execFileSync("gcc", ["-o", bin, join(dir, "prog.s"), runtimeX64], { stdio: "pipe" });
   const ran = spawnSync(bin, { encoding: "utf8" });
   return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "" };
 }

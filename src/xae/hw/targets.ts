@@ -1,6 +1,6 @@
 import type { Insn } from "./box.ts";
 
-type FnEmit = { name: string; params: number; locals: number; scratch: number; insns: Insn[]; refs?: number[]; plain?: boolean };
+type FnEmit = { name: string; params: number; locals: number; scratch: number; insns: Insn[]; refs?: number[]; plain?: boolean; raw?: boolean };
 type Image = { fns: FnEmit[]; main: FnEmit; host: boolean; strs: string[]; names: string[] };
 
 const AARG = ["x0", "x1", "x2", "x3", "x4", "x5"];
@@ -64,8 +64,9 @@ let armSum = 0;
 
 function aprint(fn: FnEmit, macho = false): string {
   const lines: string[] = [];
-  const name = fn.name === "main" ? "main" : `xae_${fn.name}`;
+  const name = fn.name === "main" ? "main" : fn.name.startsWith("xaert_") ? fn.name : `xae_${fn.name}`;
   const sym = (item: string) => armSym(item, macho);
+  const shield = (machoFlag: boolean) => (fn.raw ? [] : ashield(machoFlag));
   const loc = (item: string) => armLocal(item, macho);
   const page = (reg: string, item: string) => armPage(reg, item, macho);
   const trap = sym("xae_overflow");
@@ -74,20 +75,20 @@ function aprint(fn: FnEmit, macho = false): string {
   lines.push("stp x29, x30, [sp, #-16]!", "mov x29, sp", `sub sp, sp, #${bytes(fn)}`);
   for (let i = 0; i < fn.params; i++) {
     if (fn.refs?.includes(i)) lines.push(`str ${AARG[i]}, ${amem(i)}`);
-    else lines.push(`mov x0, ${AARG[i]}`, ...ashield(macho), `str x0, ${amem(i)}`);
+    else lines.push(`mov x0, ${AARG[i]}`, ...shield(macho), `str x0, ${amem(i)}`);
   }
   const temp = (i: number) => amem(fn.locals + fn.scratch + i);
   for (const insn of fn.insns) {
     if (insn.op === "imm") lines.push(`ldr x0, =${insn.value}`);
     else if (insn.op === "load") lines.push(`ldr x0, ${amem(insn.slot)}`);
-    else if (insn.op === "shield") lines.push(...ashield(macho));
+    else if (insn.op === "shield") lines.push(...shield(macho));
     else if (insn.op === "lit") lines.push(...page("x0", `.Lxae_s${insn.id}`), "ldr x10, =18014398509481984", "orr x0, x0, x10");
     else if (insn.op === "nul") lines.push(...page("x0", ".Lxae_null"), "ldr x10, =18014398509481984", "orr x0, x0, x10");
     else if (insn.op === "not") lines.push("mov x8, x0", ...page("x9", ".Lxae_null"), "ldr x10, =18014398509481984", "orr x9, x9, x10", "cmp x8, #0", "cset x0, eq", "cmp x8, x9", "cset x9, eq", "orr x0, x0, x9");
     else if (insn.op === "sym") lines.push(...page("x0", `.Lxae_n${insn.id}`));
     else if (insn.op === "store") {
-      if (insn.dyn) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...ashield(macho), "1:");
-      else if (!insn.proven && !insn.ref) lines.push(...ashield(macho));
+      if (insn.dyn) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
+      else if (!insn.proven && !insn.ref) lines.push(...shield(macho));
       lines.push(`str x0, ${amem(insn.slot)}`);
     }
     else if (insn.op === "add") lines.push(`ldr x11, ${amem(insn.slot)}`, ...(insn.bare ? ["add x0, x0, x11"] : ["adds x0, x0, x11", `b.vs ${trap}`]));
@@ -110,21 +111,21 @@ function aprint(fn: FnEmit, macho = false): string {
     } else if (insn.op === "neg") lines.push("negs x0, x0", `b.vs ${trap}`);
     else if (insn.op === "cmp") lines.push(`ldr x11, ${amem(insn.slot)}`, "cmp x0, x11", `cset x0, ${CC[insn.cc]}`);
     else if (insn.op === "cmpi") lines.push(`ldr x11, =${insn.value}`, "cmp x0, x11", `cset x0, ${CC[insn.cc]}`);
-    else if (insn.op === "arg") lines.push(...(insn.raw ? [] : ashield(macho)), `str x0, ${temp(insn.i)}`);
-    else if (insn.op === "argslot") lines.push(`ldr x0, ${amem(insn.slot)}`, ...(insn.raw ? [] : ashield(macho)), `str x0, ${temp(insn.i)}`);
+    else if (insn.op === "arg") lines.push(...(insn.raw ? [] : shield(macho)), `str x0, ${temp(insn.i)}`);
+    else if (insn.op === "argslot") lines.push(`ldr x0, ${amem(insn.slot)}`, ...(insn.raw ? [] : shield(macho)), `str x0, ${temp(insn.i)}`);
     else if (insn.op === "call") {
       if (!insn.direct) for (let i = 0; i < insn.n; i++) lines.push(`ldr ${AARG[i]}, ${temp(i)}`);
-      lines.push(`bl ${sym(insn.foreign ? insn.name : `xae_${insn.name}`)}`);
+      lines.push(`bl ${sym(insn.foreign || insn.name.startsWith("xaert_") ? insn.name : `xae_${insn.name}`)}`);
     }     else if (insn.op === "say") {
       if (insn.ref || insn.dyn) lines.push(`bl ${sym("xaert_say")}`);
       else {
-        if (!insn.proven) lines.push(...ashield(macho));
+        if (!insn.proven) lines.push(...shield(macho));
         if (macho) lines.push("sub sp, sp, #16", "str x0, [sp]", ...page("x0", ".Lxae_fmt"), `bl ${sym("printf")}`, "add sp, sp, #16");
         else lines.push("mov x1, x0", ...page("x0", ".Lxae_fmt"), "bl printf");
       }
     } else if (insn.op === "ret") {
-      if (insn.dyn) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...ashield(macho), "1:");
-      else if (!insn.proven && !insn.ref) lines.push(...ashield(macho));
+      if (insn.dyn) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
+      else if (!insn.proven && !insn.ref) lines.push(...shield(macho));
       lines.push("mov sp, x29", "ldp x29, x30, [sp], #16", "ret");
     }
     else if (insn.op === "label") lines.push(`${loc(insn.name)}:`);
@@ -275,7 +276,7 @@ function aprint(fn: FnEmit, macho = false): string {
       const cond = insn.cc === "lt" ? "ge" : insn.cc === "le" ? "gt" : insn.cc === "gt" ? "le" : insn.cc === "ge" ? "lt" : insn.cc === "eq" ? "ne" : "eq";
       if (insn.op === "jf") lines.push(`ldr x11, ${amem(insn.slot)}`, "cmp x0, x11", `b.${cond} ${loc(insn.name)}`);
       else lines.push(`ldr x11, =${insn.value}`, "cmp x0, x11", `b.${cond} ${loc(insn.name)}`);
-    } else if (insn.op === "inrange") lines.push(`ldr x0, ${amem(insn.slot)}`, ...ashield(macho), `str x0, ${amem(insn.slot)}`);
+    } else if (insn.op === "inrange") lines.push(`ldr x0, ${amem(insn.slot)}`, ...shield(macho), `str x0, ${amem(insn.slot)}`);
   }
   return lines.map((line) => (line.endsWith(":") || line.startsWith(".") ? line : `  ${line}`)).join("\n");
 }

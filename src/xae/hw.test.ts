@@ -7,8 +7,13 @@ import { describe, it } from "node:test";
 import type { Proposal } from "./hw/box.ts";
 import { resetBox, setBoxBytes } from "./hw/magic-box.ts";
 import { cHeader, compileMachine, reference, runKernel } from "./hw/machine.ts";
+import { runtimeAsm } from "./hw/runtime.ts";
 
-const runtime = join(process.cwd(), "src/xae/hw/heap.c");
+const runtimeDir = mkdtempSync(join(tmpdir(), "xae-rt-"));
+const runtime = join(runtimeDir, "runtime-x64.s");
+const runtimeArm = join(runtimeDir, "runtime-arm.s");
+writeFileSync(runtime, runtimeAsm());
+writeFileSync(runtimeArm, runtimeAsm("arm64"));
 
 function linkAndRun(asm: string) {
   const dir = mkdtempSync(join(tmpdir(), "xae-hw-"));
@@ -256,7 +261,7 @@ describe("x86-64 box", () => {
       const dir = mkdtempSync(join(tmpdir(), "xae-arm-val-"));
       writeFileSync(join(dir, "prog.s"), arm.asm);
       const bin = join(dir, "prog");
-      execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtime], { stdio: "pipe" });
+      execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtimeArm], { stdio: "pipe" });
       const qemu = spawnSync("qemu-aarch64-static", [bin], { encoding: "utf8" });
       assert.equal(qemu.status, 0, qemu.stderr);
       assert.deepEqual(linesOf(qemu.stdout ?? ""), ref.lines, source);
@@ -287,7 +292,7 @@ describe("x86-64 box", () => {
       const dir = mkdtempSync(join(tmpdir(), "xae-arm-gr-"));
       writeFileSync(join(dir, "prog.s"), arm.asm);
       const bin = join(dir, "prog");
-      execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtime], { stdio: "pipe" });
+      execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtimeArm], { stdio: "pipe" });
       const qemu = spawnSync("qemu-aarch64-static", [bin], { encoding: "utf8" });
       assert.equal(qemu.status, 0, qemu.stderr);
       assert.deepEqual(linesOf(qemu.stdout ?? ""), ref.lines);
@@ -315,7 +320,7 @@ describe("x86-64 box", () => {
       writeFileSync(join(dir, "prog.s"), compiled.asm);
       const bin = join(dir, "prog");
       if (target === "arm64") {
-        execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtime], { stdio: "pipe" });
+        execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtimeArm], { stdio: "pipe" });
         const ran = spawnSync("qemu-aarch64-static", [bin], { encoding: "utf8" });
         assert.equal(ran.status, 0, ran.stderr);
         assert.equal((ran.stdout ?? "").trim(), "39999");
@@ -338,7 +343,7 @@ describe("x86-64 box", () => {
       writeFileSync(join(dir, "prog.s"), compiled.asm);
       const bin = join(dir, "prog");
       if (target === "arm64") {
-        execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtime], { stdio: "pipe" });
+        execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s"), runtimeArm], { stdio: "pipe" });
         const ran = spawnSync("qemu-aarch64-static", [bin], { encoding: "utf8" });
         assert.equal(ran.status, 0, ran.stderr);
         assert.equal((ran.stdout ?? "").trim(), "39999");
@@ -479,12 +484,15 @@ describe("x86-64 box", () => {
   it("commits heap pages past the old fixed buffer", () => {
     const dir = mkdtempSync(join(tmpdir(), "xae-grow-"));
     const probe = join(dir, "probe.c");
-    writeFileSync(probe, "#include <stdint.h>\n#include <stdio.h>\nint64_t xaert_touch(int64_t n);\nint main(void) {\n  if (xaert_touch((int64_t)8 << 20) != 1) return 1;\n  puts(\"ok\");\n  return 0;\n}\n");
+    const compiled = compileMachine("permit memory\nsay mem(8388608) > 0\n", { box: false });
+    assert.equal(compiled.ok, true);
+    if (!compiled.ok) return;
+    writeFileSync(join(dir, "prog.s"), compiled.asm);
     const bin = join(dir, "probe");
-    execFileSync("gcc", ["-O2", "-o", bin, probe, runtime], { stdio: "pipe" });
+    execFileSync("gcc", ["-O2", "-o", bin, join(dir, "prog.s"), runtime], { stdio: "pipe" });
     const ran = spawnSync(bin, { encoding: "utf8" });
     assert.equal(ran.status, 0, ran.stderr);
-    assert.equal((ran.stdout ?? "").trim(), "ok");
+    assert.equal((ran.stdout ?? "").trim(), "1");
   });
 
   it("keeps the ordinary program when the sealed artifact does not match", () => {

@@ -18,9 +18,9 @@ writeFileSync("prog.s", compiled.asm);
 '
 ```
 
-`say 1 + 1` is an integer program. It must not be linked with `src/xae/hw/heap.c`.
+`say 1 + 1` is an integer program. It does not need the value runtime.
 
-A program that uses text, a list, `null`, `vec`, `seal`, or `guard` does link that file. Emit it the same way, with your source in place of `say 1 + 1`, then use the heap link below.
+A program that uses text, a list, `null`, `vec`, `seal`, or `guard` links the Xae runtime. Emit the program the same way, with your source in place of `say 1 + 1`, then compile `src/xae/hw/runtime.xae` and link that assembly. There is no C heap file.
 
 Do not assemble `prog.s` with `aarch64-linux-gnu-gcc`. The listing is Mach-O: `__TEXT` sections, `@PAGE` / `@PAGEOFF` relocations, and an underscore on every global symbol.
 
@@ -39,12 +39,22 @@ codesign -s - prog
 Text, lists, `null`, vectors, records, or `guard`:
 
 ```
-clang -arch arm64 -o prog prog.s src/xae/hw/heap.c
+node --experimental-strip-types -e '
+import { writeFileSync } from "node:fs";
+import { runtimeAsm } from "./src/xae/hw/runtime.ts";
+writeFileSync("runtime.s", runtimeAsm("aarch64-macos"));
+'
+```
+
+That compiles `src/xae/hw/runtime.xae` and adds the libSystem helpers. Link the program with that assembly:
+
+```
+clang -arch arm64 -o prog prog.s runtime.s
 codesign -s - prog
 ./prog
 ```
 
-`heap.c` is ordinary C. Apple clang compiles `xaert_say` to the symbol `_xaert_say`, which is the spelling the listing calls. `%ld` is a 64-bit `long` on Apple arm64. `printf`, `exit`, `malloc`, and `free` come from libSystem. Do not pass `-static`. macOS has no static libSystem. The heap ceiling is one quarter of `hw.memsize`. It is not a fixed buffer.
+The runtime is Xae. Apple clang compiles `xaert_say` to `_xaert_say`. `printf`, `exit`, `mmap`, and `sysctlbyname` come from libSystem. Do not pass `-static`. macOS has no static libSystem. The heap ceiling is one quarter of `hw.memsize`. It is not a fixed buffer.
 
 Host permits, including the value heap (`examples/hw/access.xae`):
 
@@ -57,7 +67,7 @@ const compiled = compileMachine(source, { box: false, target: "aarch64-macos" })
 if (!compiled.ok) throw new Error(compiled.reason);
 writeFileSync("prog.s", compiled.asm);
 '
-clang -arch arm64 -o prog prog.s src/xae/hw/heap.c
+clang -arch arm64 -o prog prog.s runtime.s
 codesign -s - prog
 ./prog
 ```
