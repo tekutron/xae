@@ -52,7 +52,7 @@ describe("x86-64 box", () => {
     "fn pick(n) {\n  if 1 < 2 { return n + 1 }\n  return n + 100\n}\nsay pick(3)\n",
     "fn f(n) {\n  if n < 0 { return 0 - n }\n  return n + 0\n}\nsay f(0 - 4)\nsay f(2)\n",
     "say 40 + 2\n",
-    "say 20 / 3\nsay 20 % 3\nsay (0 - 7) / 2\n",
+    "say 20 / 3\nsay 20 % 3\nsay (0 - 7) / 2\nsay div(0 - 7, 2)\n",
     "fn sum(n) {\n  let s = 0\n  let i = 0\n  while i < n {\n    s = s + i\n    i = i + 1\n  }\n  return s\n}\nsay sum(10)\n",
     "fn inc(n) {\n  return n + 1\n}\nfn go(n) {\n  let s = n\n  return inc(s)\n}\nsay go(41)\n",
     "fn s(n) {\n  let t = 0\n  for i in range(n) {\n    t = t + i\n  }\n  return t\n}\nsay s(10)\n",
@@ -146,7 +146,7 @@ describe("x86-64 box", () => {
     execFileSync("aarch64-linux-gnu-gcc", ["-static", "-o", bin, join(dir, "prog.s")], { stdio: "pipe" });
     const ran = spawnSync("qemu-aarch64-static", [bin], { encoding: "utf8" });
     assert.equal(ran.status, 0, ran.stderr);
-    assert.deepEqual(linesOf(ran.stdout ?? ""), ["45", "6", "-3", "5", "false"]);
+    assert.deepEqual(linesOf(ran.stdout ?? ""), ["45", "6.66666666667", "-3.5", "5", "false"]);
     const wide = compileMachine("fn f(n) {\n  return n + n\n}\nsay f(4503599627370496)\n", { target: "arm64", box: false });
     assert.equal(wide.ok, true);
     if (!wide.ok) return;

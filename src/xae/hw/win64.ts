@@ -241,7 +241,7 @@ export function assembleWin64(image: Image): string {
     ".Lxae_fmt:",
     '  .asciz "%lld\\n"',
     ".Lxae_ffmt:",
-    '  .asciz "%.16g\\n"',
+    '  .asciz "%.12g\\n"',
     ".Lxae_nan:",
     '  .asciz "NaN"',
     ".Lxae_inf:",

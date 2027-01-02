@@ -54,6 +54,7 @@ function corpus(): { name: string; source: string }[] {
   out.push({ name: "index-concat", source: "xs = [\"a\", \"b\"]\nsay xs[0] + xs[1]\nr = seal { s: \"hi\" }\nsay r.s + r.s\n" });
   out.push({ name: "flist-eq", source: "say [1.0] == [1.0]\nsay [1] == [1.0]\nsay [1.0]\n" });
   out.push({ name: "mixed-ops", source: "say \"ab\" < \"ac\"\nsay 2.0 + \"ab\"\nsay 1 + true\nsay true < false\nsay 2.0 == \"ab\"\nxs = [3]\nsay xs[0] - 1\n" });
+  out.push({ name: "float-div", source: "say 20 / 3\nsay (0 - 7) / 2\nsay div(0 - 7, 2)\nsay 4 / 2\n" });
   return out;
 }
 

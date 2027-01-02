@@ -78,7 +78,8 @@ The process exits with status 1. Integer traps print nothing. `guard` and heap e
 | Message | Cause | Fix |
 | --- | --- | --- |
 | `integer overflow` | A result left `±(2^53 − 1)`, or a signed 64-bit operation wrapped. | Shrink the value. The trap is the shield working. |
-| `division by zero` | `/` or `%` by zero. `examples/errors/divzero.xae` compiles and traps. | Test the divisor first. |
+| `division by zero` | `/`, `%`, or `div` by zero. `examples/errors/divzero.xae` compiles and traps. | Test the divisor first. |
+| `div expects integers` | `div(a, b)` was given a non-integer. | Pass integers, or use `/` for float division. |
 | `range() step cannot be 0` | A computed range step was zero. | Pass a non-zero step. |
 | `out of memory` | The values still held do not fit under the heap ceiling (one quarter of host RAM), a page could not be committed, or a printed value did not fit the show buffer. A temporary that dies at the end of a loop is reused. | Keep fewer values live at once, or print a shorter value. |
 | `could not read host memory` | The runtime could not read `hw.memsize` or `sysinfo`. | Run on a host that reports its RAM. |
