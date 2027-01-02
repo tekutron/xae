@@ -56,7 +56,9 @@ function printFn(fn: FnEmit): string {
     else if (insn.op === "fneg") lines.push("fmv.d.x ft0, a0", "fneg.d ft0, ft0", "fmv.x.d a0, ft0");
     else if (insn.op === "fadd" || insn.op === "fsub" || insn.op === "fmul" || insn.op === "fdiv") {
       const op = insn.op === "fadd" ? "fadd.d" : insn.op === "fsub" ? "fsub.d" : insn.op === "fmul" ? "fmul.d" : "fdiv.d";
-      lines.push("fmv.d.x ft0, a0", `ld t1, ${mem(insn.slot)}`, "fmv.d.x ft1, t1", `${op} ft0, ft0, ft1`, "fmv.x.d a0, ft0");
+      lines.push("fmv.d.x ft0, a0", `ld t1, ${mem(insn.slot)}`, "fmv.d.x ft1, t1");
+      if (insn.op === "fdiv") lines.push("fmv.d.x ft2, zero", "feq.d t2, ft1, ft2", `bnez t2, ${trap}`);
+      lines.push(`${op} ft0, ft0, ft1`, "fmv.x.d a0, ft0");
     } else if (insn.op === "fcmp") {
       lines.push("fmv.d.x ft0, a0", `ld t1, ${mem(insn.slot)}`, "fmv.d.x ft1, t1");
       if (insn.cc === "lt") lines.push("flt.d a0, ft0, ft1");
@@ -91,7 +93,15 @@ function printFn(fn: FnEmit): string {
         lines.push("bltz t1, " + bad, "ld t2, 8(a0)", "bge t1, t2, " + bad, "ld t3, 24(a0)", "slli t1, t1, 3", "add t3, t3, t1", "sd t4, 0(t3)", "j " + ok, bad + ":", "li a0, 1", "call exit", ok + ":");
       } else lines.push("ld t3, 24(a0)", "slli t1, t1, 3", "add t3, t3, t1", "sd t4, 0(t3)");
     } else if (insn.op === "fsay") {
-      lines.push("mv a1, a0", "lla a0, .Lxae_ffmt", "call printf");
+      const id = serial++;
+      lines.push("fmv.d.x ft0, a0", "feq.d t0, ft0, ft0", `beqz t0, .Lxae_fnan${id}`);
+      lines.push("li t1, 0x7fffffffffffffff", "and t1, a0, t1", "li t2, 0x7ff0000000000000", `beq t1, t2, .Lxae_finf${id}`);
+      lines.push("li t1, 0x8000000000000000", `beq a0, t1, .Lxae_fz${id}`);
+      lines.push("mv a1, a0", "lla a0, .Lxae_ffmt", "call printf", `j .Lxae_fd${id}`);
+      lines.push(`.Lxae_fnan${id}:`, "lla a0, .Lxae_nan", "call puts", `j .Lxae_fd${id}`);
+      lines.push(`.Lxae_finf${id}:`, `bltz a0, .Lxae_fninf${id}`, "lla a0, .Lxae_inf", "call puts", `j .Lxae_fd${id}`);
+      lines.push(`.Lxae_fninf${id}:`, "lla a0, .Lxae_ninf", "call puts", `j .Lxae_fd${id}`);
+      lines.push(`.Lxae_fz${id}:`, "lla a0, .Lxae_fmt", "li a1, 0", "call printf", `.Lxae_fd${id}:`);
     } else if (insn.op === "gload") lines.push(`lla t0, .Lxae_g${insn.id}`, "ld a0, 0(t0)");
     else if (insn.op === "gstore") lines.push(`lla t0, .Lxae_g${insn.id}`, "sd a0, 0(t0)");
     else if (insn.op === "load") lines.push(`ld a0, ${mem(insn.slot)}`);
@@ -253,6 +263,12 @@ export function assembleRiscv(image: Image): string {
     '  .asciz "%ld\\n"',
     ".Lxae_ffmt:",
     '  .asciz "%.16g\\n"',
+    ".Lxae_nan:",
+    '  .asciz "NaN"',
+    ".Lxae_inf:",
+    '  .asciz "Infinity"',
+    ".Lxae_ninf:",
+    '  .asciz "-Infinity"',
     ".balign 8",
     ".Lxae_null:",
     "  .quad 5",

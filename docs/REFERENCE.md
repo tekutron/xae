@@ -298,6 +298,6 @@ A proposal is emitted only after a small checker proves it has the same result f
 
 ## Native subset, in one list
 
-In: integers inside the shield, `true` / `false` as `1` / `0`, `and` / `or` / `not`, UTF-8 text, `[1, 2]` lists, `null`, `vec`, `seal`, `len`, index and update, `guard`, `if` / `while` / `for` / `range`, functions, `say`, `extern fn` after `permit foreign`, and `mem`, `syscall`, `libcall`, `simd`, `gpu`, `devmap`, `layer` after their permits.
+In: integers inside the shield, `true` / `false`, `and` / `or` / `not`, UTF-8 text, `[1, 2]` lists, `null`, `vec`, `seal`, `len`, index and update, `guard`, `if` / `while` / `for` / `range`, functions, `say`, `extern fn` after `permit foreign`, and `mem`, `syscall`, `libcall`, `simd`, `gpu`, `devmap`, `layer` after their permits. Only `false` and `null` are false. `0` is true.
 
 Out: `is`, anonymous functions, and anything the message names `outside the x86-64 subset`.

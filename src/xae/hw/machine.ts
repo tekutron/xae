@@ -520,9 +520,10 @@ function floatBits(n: number): bigint {
 }
 
 export function showFloat(n: number): string {
-  if (Number.isNaN(n)) return "nan";
-  if (n === Infinity) return "inf";
-  if (n === -Infinity) return "-inf";
+  if (Number.isNaN(n)) return "NaN";
+  if (n === Infinity) return "Infinity";
+  if (n === -Infinity) return "-Infinity";
+  if (Object.is(n, -0)) return "0";
   let text = n.toPrecision(16);
   if (text.includes("e")) {
     const [mant, exp] = text.split("e");
@@ -605,7 +606,10 @@ function evalWide(prog: HwProg): string[] {
         if (expr.op === "+") return a + b;
         if (expr.op === "-") return a - b;
         if (expr.op === "*") return a * b;
-        if (expr.op === "/") return a / b;
+        if (expr.op === "/") {
+          if (b === 0) throw new Error("division by zero");
+          return a / b;
+        }
         const bit = expr.op === "<" ? a < b : expr.op === "<=" ? a <= b : expr.op === ">" ? a > b : expr.op === ">=" ? a >= b : expr.op === "==" ? a === b : a !== b;
         return boolRef(bit);
       }
@@ -735,11 +739,11 @@ function lookupSlot(ctx: Ctx, name: string): number {
 }
 
 function alloc(ctx: Ctx): number {
-  const slot = ctx.nLocals + ctx.scratch;
-  ctx.scratch += 1;
-  if (ctx.scratch > 24) fail("expression is too wide for this frame");
-  ctx.scratchHigh = Math.max(ctx.scratchHigh, ctx.scratch);
-  if (ctx.nLocals + ctx.scratchHigh > 96) fail("too many locals");
+  const slot = ctx.nLocals + ctx.scratchHigh;
+  ctx.scratchHigh += 1;
+  ctx.scratch = ctx.scratchHigh;
+  if (ctx.scratchHigh > 2048) fail("expression is too wide for this frame");
+  if (ctx.nLocals + ctx.scratchHigh > 4096) fail("too many locals");
   return slot;
 }
 
@@ -838,19 +842,22 @@ function retainInsns(): Insn[] {
   ];
 }
 
+function saveSlot(ctx: Ctx): number {
+  return alloc(ctx);
+}
+
 function callRuntime(name: string, args: { expr: HwExpr; raw: boolean }[], ctx: Ctx): Insn[] {
   const parts: Insn[] = [];
   const saved: number[] = [];
   args.forEach((arg) => {
     parts.push(...lowerExpr(arg.expr, ctx));
-    const slot = alloc(ctx);
+    const slot = saveSlot(ctx);
     saved.push(slot);
     parts.push({ op: "store", slot, ...(arg.raw ? { ref: true } : {}) });
   });
   args.forEach((arg, i) => {
     parts.push({ op: "load", slot: saved[i] }, { op: "arg", i, ...(arg.raw ? { raw: true } : {}) });
   });
-  ctx.scratch -= saved.length;
   parts.push({ op: "call", name, n: args.length, foreign: true });
   return parts;
 }
@@ -858,16 +865,15 @@ function callRuntime(name: string, args: { expr: HwExpr; raw: boolean }[], ctx: 
 function runtime(name: string, args: Insn[][], raws: boolean[], ctx: Ctx): Insn[] {
   const parts: Insn[] = [];
   const saved: number[] = [];
-  args.forEach((seq, i) => {
+  args.forEach((seq) => {
     parts.push(...seq);
-    const slot = alloc(ctx);
+    const slot = saveSlot(ctx);
     saved.push(slot);
-    parts.push({ op: "store", slot, ...(raws[i] ? { ref: true } : {}) });
+    parts.push({ op: "store", slot, ...(raws[saved.length - 1] ? { ref: true } : {}) });
   });
   raws.forEach((raw, i) => {
     parts.push({ op: "load", slot: saved[i] }, { op: "arg", i, ...(raw ? { raw: true } : {}) });
   });
-  ctx.scratch -= saved.length;
   parts.push({ op: "call", name, n: args.length, foreign: true });
   return parts;
 }
@@ -939,8 +945,8 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     const floats = kindOf(expr, ctx) === "flist";
     const parts = [...runtime(floats ? "xaert_flist_new" : "xaert_list_new", [[{ op: "imm", value: BigInt(expr.items.length) }]], [true], ctx), { op: "store" as const, slot, ref: true }];
     expr.items.forEach((item, i) => {
-      const borrowed = !floats && kindOf(item, ctx) !== "int" && kindOf(item, ctx) !== "float" && (item.k === "name" || item.k === "field" || (item.k === "index" && kindOf(item, ctx) !== "str"));
-      const value = borrowed ? [...lowerExpr(item, ctx), ...retainInsns()] : lowerExpr(item, ctx);
+      const held = !floats && kindOf(item, ctx) !== "int" && kindOf(item, ctx) !== "float";
+      const value = held ? [...lowerExpr(item, ctx), ...retainInsns()] : lowerExpr(item, ctx);
       parts.push(...runtime(floats ? "xaert_flist_set" : "xaert_list_set", [[{ op: "load", slot }], [{ op: "imm", value: BigInt(i) }], value], [true, true, true], ctx));
     });
     parts.push({ op: "load", slot });
@@ -2073,6 +2079,11 @@ function printInsns(insns: Insn[], params: number, mem: (slot: number) => string
       const op = insn.op === "fadd" ? "addsd" : insn.op === "fsub" ? "subsd" : insn.op === "fmul" ? "mulsd" : "divsd";
       const rhs = source(insn.slot);
       if (!xmmLive) lines.push("movq %rax, %xmm0");
+      if (insn.op === "fdiv") {
+        if (rhs.startsWith("%")) lines.push(`movq ${rhs}, %xmm1`);
+        else lines.push(`movq ${rhs}, %xmm1`);
+        lines.push("xorpd %xmm2, %xmm2", "ucomisd %xmm2, %xmm1", "je xae_overflow");
+      }
       if (rhs.startsWith("%")) lines.push(`movq ${rhs}, %xmm1`, `${op} %xmm1, %xmm0`);
       else lines.push(`${op} ${rhs}, %xmm0`);
       lines.push("movq %xmm0, %rax");
@@ -2112,7 +2123,49 @@ function printInsns(insns: Insn[], params: number, mem: (slot: number) => string
       } else lines.push("movq 24(%rax), %r11", "movq %r9, (%r11,%r10,8)");
       xmmLive = false;
     } else if (insn.op === "fsay") {
-      lines.push("movq %rax, %xmm0", "leaq .Lxae_ffmt(%rip), %rdi", "movl $1, %eax", "movq %rsp, %r10", "andq $-16, %rsp", "subq $16, %rsp", "movq %r10, (%rsp)", "call printf@PLT", "movq (%rsp), %rsp");
+      const id = refLabels++;
+      lines.push(
+        "movq %rax, %xmm0",
+        "ucomisd %xmm0, %xmm0",
+        `jp .Lxae_fnan${id}`,
+        "movabsq $9223372036854775807, %r10",
+        "andq %rax, %r10",
+        "movabsq $9218868437227405312, %r11",
+        "cmpq %r11, %r10",
+        `je .Lxae_finf${id}`,
+        "movabsq $-9223372036854775808, %r10",
+        "cmpq %r10, %rax",
+        `je .Lxae_fz${id}`,
+        "leaq .Lxae_ffmt(%rip), %rdi",
+        "movl $1, %eax",
+        "movq %rsp, %r10",
+        "andq $-16, %rsp",
+        "subq $16, %rsp",
+        "movq %r10, (%rsp)",
+        "call printf@PLT",
+        "movq (%rsp), %rsp",
+        `jmp .Lxae_fd${id}`,
+        `.Lxae_fnan${id}:`,
+        "leaq .Lxae_nan(%rip), %rdi",
+        "call puts@PLT",
+        `jmp .Lxae_fd${id}`,
+        `.Lxae_finf${id}:`,
+        "testq %rax, %rax",
+        `js .Lxae_fninf${id}`,
+        "leaq .Lxae_inf(%rip), %rdi",
+        "call puts@PLT",
+        `jmp .Lxae_fd${id}`,
+        `.Lxae_fninf${id}:`,
+        "leaq .Lxae_ninf(%rip), %rdi",
+        "call puts@PLT",
+        `jmp .Lxae_fd${id}`,
+        `.Lxae_fz${id}:`,
+        "leaq .Lxae_fmt(%rip), %rdi",
+        "xorl %esi, %esi",
+        "xorl %eax, %eax",
+        "call printf@PLT",
+        `.Lxae_fd${id}:`,
+      );
       xmmLive = false;
     }
     else if (insn.op === "gload") lines.push(`movq .Lxae_g${insn.id}(%rip), %rax`);
@@ -2516,6 +2569,12 @@ export function assemble(selected: { fns: FnEmit[]; main: FnEmit; host: boolean;
     '  .asciz "%ld\\n"',
     ".Lxae_ffmt:",
     '  .asciz "%.16g\\n"',
+    ".Lxae_nan:",
+    '  .asciz "NaN"',
+    ".Lxae_inf:",
+    '  .asciz "Infinity"',
+    ".Lxae_ninf:",
+    '  .asciz "-Infinity"',
     ".Lxae_hi:",
     "  .quad 9007199254740991",
     ".Lxae_lo:",

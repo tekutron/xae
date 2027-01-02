@@ -104,10 +104,12 @@ function emitInsn(insn: Insn, i: number, fn: FnEmit, labels: Map<string, number>
   } else if (insn.op === "add" || insn.op === "sub" || insn.op === "mul") {
     const op = insn.op === "add" ? 0x7c : insn.op === "sub" ? 0x7d : 0x7e;
     code.push(0x20, ...uleb(loc.acc), 0x20, ...uleb(loc.slot(insn.slot)), op, 0x21, ...uleb(loc.acc));
+    if (!fn.raw && !fn.legacy) emitShield(code, loc);
     next();
   } else if (insn.op === "addi" || insn.op === "subi" || insn.op === "muli") {
     const op = insn.op === "addi" ? 0x7c : insn.op === "subi" ? 0x7d : 0x7e;
     code.push(0x20, ...uleb(loc.acc), 0x42, ...sleb(insn.value), op, 0x21, ...uleb(loc.acc));
+    if (!fn.raw && !fn.legacy) emitShield(code, loc);
     next();
   } else if (insn.op === "div" || insn.op === "rem" || insn.op === "divi" || insn.op === "remi") {
     const op = insn.op === "rem" || insn.op === "remi" ? 0x81 : 0x7f;
@@ -136,6 +138,9 @@ function emitInsn(insn: Insn, i: number, fn: FnEmit, labels: Map<string, number>
     next();
   } else if (insn.op === "fadd" || insn.op === "fsub" || insn.op === "fmul" || insn.op === "fdiv") {
     const op = insn.op === "fadd" ? 0xa0 : insn.op === "fsub" ? 0xa1 : insn.op === "fmul" ? 0xa2 : 0xa3;
+    if (insn.op === "fdiv") {
+      code.push(0x20, ...uleb(loc.slot(insn.slot)), 0xbf, 0x44, 0, 0, 0, 0, 0, 0, 0, 0, 0x61, 0x04, 0x40, 0x00, 0x0b);
+    }
     code.push(0x20, ...uleb(loc.acc), 0xbf, 0x20, ...uleb(loc.slot(insn.slot)), 0xbf, op, 0xbd, 0x21, ...uleb(loc.acc));
     next();
   } else if (insn.op === "fcmp") {
