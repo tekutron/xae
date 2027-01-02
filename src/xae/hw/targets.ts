@@ -90,7 +90,9 @@ function aprint(fn: FnEmit, macho = false): string {
     else if (insn.op === "fneg") lines.push("fmov d0, x0", "fneg d0, d0", "fmov x0, d0");
     else if (insn.op === "fadd" || insn.op === "fsub" || insn.op === "fmul" || insn.op === "fdiv") {
       const op = insn.op === "fadd" ? "fadd" : insn.op === "fsub" ? "fsub" : insn.op === "fmul" ? "fmul" : "fdiv";
-      lines.push("fmov d0, x0", `ldr x11, ${amem(insn.slot)}`, "fmov d1, x11", `${op} d0, d0, d1`, "fmov x0, d0");
+      lines.push("fmov d0, x0", `ldr x11, ${amem(insn.slot)}`, "fmov d1, x11");
+      if (insn.op === "fdiv") lines.push("fcmp d1, #0.0", `b.eq ${trap}`);
+      lines.push(`${op} d0, d0, d1`, "fmov x0, d0");
     } else if (insn.op === "fcmp") {
       const cond = insn.cc === "lt" ? "mi" : insn.cc === "le" ? "ls" : insn.cc === "gt" ? "gt" : insn.cc === "ge" ? "ge" : insn.cc === "eq" ? "eq" : "ne";
       lines.push("fmov d0, x0", `ldr x11, ${amem(insn.slot)}`, "fmov d1, x11", "fcmp d0, d1", `cset x0, ${cond}`);
@@ -120,8 +122,16 @@ function aprint(fn: FnEmit, macho = false): string {
         lines.push("cmp x11, #0", `b.lt ${bad}`, "ldr x12, [x0, #8]", "cmp x11, x12", `b.ge ${bad}`, "ldr x13, [x0, #24]", "str x9, [x13, x11, lsl #3]", `b ${ok}`, `${bad}:`, "mov w0, #1", `bl ${sym("exit")}`, `${ok}:`);
       } else lines.push("ldr x13, [x0, #24]", "str x9, [x13, x11, lsl #3]");
     } else if (insn.op === "fsay") {
+      const id = armSum++;
+      lines.push("fmov d0, x0", "fcmp d0, d0", `b.vs ${loc(`.Lxae_fnan${id}`)}`);
+      lines.push("mov x10, #0x7fffffffffffffff", "and x10, x0, x10", "mov x11, #0x7ff0000000000000", "cmp x10, x11", `b.eq ${loc(`.Lxae_finf${id}`)}`);
+      lines.push("mov x10, #0x8000000000000000", "cmp x0, x10", `b.eq ${loc(`.Lxae_fz${id}`)}`);
       if (macho) lines.push("sub sp, sp, #16", "str x0, [sp]", ...page("x0", ".Lxae_ffmt"), `bl ${sym("printf")}`, "add sp, sp, #16");
       else lines.push("fmov d0, x0", ...page("x0", ".Lxae_ffmt"), "bl printf");
+      lines.push(`b ${loc(`.Lxae_fd${id}`)}`, `${loc(`.Lxae_fnan${id}`)}:`, ...page("x0", ".Lxae_nan"), `bl ${sym("puts")}`, `b ${loc(`.Lxae_fd${id}`)}`);
+      lines.push(`${loc(`.Lxae_finf${id}`)}:`, "cmp x0, #0", `b.lt ${loc(`.Lxae_fninf${id}`)}`, ...page("x0", ".Lxae_inf"), `bl ${sym("puts")}`, `b ${loc(`.Lxae_fd${id}`)}`);
+      lines.push(`${loc(`.Lxae_fninf${id}`)}:`, ...page("x0", ".Lxae_ninf"), `bl ${sym("puts")}`, `b ${loc(`.Lxae_fd${id}`)}`);
+      lines.push(`${loc(`.Lxae_fz${id}`)}:`, ...page("x0", ".Lxae_fmt"), "mov x1, #0", `bl ${sym("printf")}`, `${loc(`.Lxae_fd${id}`)}:`);
     }
     else if (insn.op === "gload") lines.push(...page("x0", `.Lxae_g${insn.id}`), `ldr x0, [x0]`);
     else if (insn.op === "gstore") lines.push("mov x9, x0", ...page("x10", `.Lxae_g${insn.id}`), "str x9, [x10]");
@@ -364,6 +374,12 @@ export function assembleArm64(image: Image): string {
     '  .asciz "%ld\\n"',
     ".Lxae_ffmt:",
     '  .asciz "%.16g\\n"',
+    ".Lxae_nan:",
+    '  .asciz "NaN"',
+    ".Lxae_inf:",
+    '  .asciz "Infinity"',
+    ".Lxae_ninf:",
+    '  .asciz "-Infinity"',
     ".Lxae_hi:",
     "  .quad 9007199254740991",
     ".Lxae_lo:",
@@ -414,6 +430,9 @@ export function assembleMachO(image: Image): string {
     ".section __TEXT,__const",
     ...data(".Lxae_fmt", ['  .asciz "%ld\\n"']),
     ...data(".Lxae_ffmt", ['  .asciz "%.16g\\n"']),
+    ...data(".Lxae_nan", ['  .asciz "NaN"']),
+    ...data(".Lxae_inf", ['  .asciz "Infinity"']),
+    ...data(".Lxae_ninf", ['  .asciz "-Infinity"']),
     ...data(".Lxae_hi", ["  .quad 9007199254740991"]),
     ...data(".Lxae_lo", ["  .quad -9007199254740991"]),
     ...data(".Lxae_null", ["  .quad 5", "  .quad 0"]),

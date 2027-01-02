@@ -44,6 +44,7 @@ function printFn(fn: FnEmit): string {
     if (insn.op === "imm" || insn.op === "fimm") lines.push(`movabsq $${insn.op === "imm" ? insn.value : BigInt.asIntN(64, insn.bits)}, %rax`);
     else if (insn.op === "gload") lines.push(`movq .Lxae_g${insn.id}(%rip), %rax`);
     else if (insn.op === "gstore") lines.push(`movq %rax, .Lxae_g${insn.id}(%rip)`);
+    else if (insn.op === "fnptr") lines.push(`leaq xae_${insn.name}(%rip), %rax`);
     else if (insn.op === "load") lines.push(`movq ${mem(insn.slot)}, %rax`);
     else if (insn.op === "store") {
       if (!insn.proven && !insn.ref && !fn.raw) lines.push("movq %rax, %r10", "sarq $54, %r10", "cmpq $1, %r10", "je 1f", ...shield(), "1:");
@@ -75,11 +76,20 @@ function printFn(fn: FnEmit): string {
     else if (insn.op === "fneg") lines.push("movabsq $-9223372036854775808, %r11", "xorq %r11, %rax");
     else if (insn.op === "fadd" || insn.op === "fsub" || insn.op === "fmul" || insn.op === "fdiv") {
       const op = insn.op === "fadd" ? "addsd" : insn.op === "fsub" ? "subsd" : insn.op === "fmul" ? "mulsd" : "divsd";
-      lines.push("movq %rax, %xmm0", `${op} ${mem(insn.slot)}, %xmm0`, "movq %xmm0, %rax");
+      lines.push("movq %rax, %xmm0");
+      if (insn.op === "fdiv") lines.push(`movq ${mem(insn.slot)}, %xmm1`, "xorpd %xmm2, %xmm2", "ucomisd %xmm2, %xmm1", "je xae_overflow");
+      lines.push(`${op} ${mem(insn.slot)}, %xmm0`, "movq %xmm0, %rax");
     } else if (insn.op === "fcmp") {
       const set = insn.cc === "lt" ? "setb" : insn.cc === "le" ? "setbe" : insn.cc === "gt" ? "seta" : insn.cc === "ge" ? "setae" : insn.cc === "eq" ? "sete" : "setne";
       lines.push("movq %rax, %xmm0", `ucomisd ${mem(insn.slot)}, %xmm0`, `${set} %al`, "movzbq %al, %rax");
       if (!fn.legacy) lines.push("testq %rax, %rax", "leaq .Lxae_true(%rip), %r10", "leaq .Lxae_false(%rip), %rax", "cmovnzq %r10, %rax", "movabsq $18014398509481984, %r10", "orq %r10, %rax");
+    } else if (insn.op === "callptr") {
+      lines.push("movq %rax, %r10");
+      for (let i = 0; i < insn.n; i++) {
+        if (i < 4) lines.push(`movq ${temp(i)}, ${ARG[i]}`);
+        else lines.push(`movq ${temp(i)}, %rax`, `movq %rax, ${32 + (i - 4) * 8}(%rsp)`);
+      }
+      lines.push("call *%r10");
     } else if (insn.op === "fsqrt" || insn.op === "fexp" || insn.op === "flog" || insn.op === "ftanh") {
       const lib = insn.op === "fsqrt" ? "sqrt" : insn.op === "fexp" ? "exp" : insn.op === "flog" ? "log" : "tanh";
       lines.push("movq %rax, %xmm0", `call ${lib}`, "movq %xmm0, %rax");
@@ -118,7 +128,15 @@ function printFn(fn: FnEmit): string {
         lines.push(`.Lxae_sayf${id}:`, "leaq .Lxae_false_text(%rip), %rcx", "call puts", `.Lxae_sayd${id}:`);
       }
     } else if (insn.op === "fsay") {
-      lines.push("movq %rax, %xmm1", "movq %rax, %rdx", "leaq .Lxae_ffmt(%rip), %rcx", "call printf");
+      const id = labels++;
+      lines.push("movq %rax, %xmm0", "ucomisd %xmm0, %xmm0", `jp .Lxae_fnan${id}`);
+      lines.push("movabsq $9223372036854775807, %r10", "andq %rax, %r10", "movabsq $9218868437227405312, %r11", "cmpq %r11, %r10", `je .Lxae_finf${id}`);
+      lines.push("movabsq $-9223372036854775808, %r10", "cmpq %r10, %rax", `je .Lxae_fz${id}`);
+      lines.push("movq %rax, %xmm1", "movq %rax, %rdx", "leaq .Lxae_ffmt(%rip), %rcx", "call printf", `jmp .Lxae_fd${id}`);
+      lines.push(`.Lxae_fnan${id}:`, "leaq .Lxae_nan(%rip), %rcx", "call puts", `jmp .Lxae_fd${id}`);
+      lines.push(`.Lxae_finf${id}:`, "testq %rax, %rax", `js .Lxae_fninf${id}`, "leaq .Lxae_inf(%rip), %rcx", "call puts", `jmp .Lxae_fd${id}`);
+      lines.push(`.Lxae_fninf${id}:`, "leaq .Lxae_ninf(%rip), %rcx", "call puts", `jmp .Lxae_fd${id}`);
+      lines.push(`.Lxae_fz${id}:`, "leaq .Lxae_fmt(%rip), %rcx", "xorl %edx, %edx", "call printf", `.Lxae_fd${id}:`);
     } else if (insn.op === "ret") {
       if (!insn.proven && !insn.ref && !fn.raw) lines.push("movq %rax, %r10", "sarq $54, %r10", "cmpq $1, %r10", "je 1f", ...shield(), "1:");
       lines.push("leave", "ret");
@@ -223,6 +241,12 @@ export function assembleWin64(image: Image): string {
     '  .asciz "%lld\\n"',
     ".Lxae_ffmt:",
     '  .asciz "%.16g\\n"',
+    ".Lxae_nan:",
+    '  .asciz "NaN"',
+    ".Lxae_inf:",
+    '  .asciz "Infinity"',
+    ".Lxae_ninf:",
+    '  .asciz "-Infinity"',
     ".balign 8",
     ".Lxae_null:",
     "  .quad 5",
@@ -245,6 +269,7 @@ export function assembleWin64(image: Image): string {
     ...(image.host ? [printFn(image.main)] : []),
     ".globl xae_overflow",
     "xae_overflow:",
+    "  subq $40, %rsp",
     "  movl $1, %ecx",
     "  call exit",
     "",

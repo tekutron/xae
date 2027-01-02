@@ -44,6 +44,13 @@ function corpus(): { name: string; source: string }[] {
   out.push({ name: "guard-zero", source: "go() {\n  guard 0\n  return 7\n}\nsay go()\n" });
   out.push({ name: "truth", source: "say 1 == 2\nsay false\nsay true\nsay not 0\nif 0 { say 1 } else { say 2 }\n" });
   out.push({ name: "two-lets", source: "s = 0\ni = 1\nsay s\nsay i\n" });
+  out.push({ name: "nested-list", source: "xs = [[1, 2], [3]]\nsay xs[0][1]\nsay xs\n" });
+  out.push({ name: "float-div0", source: "say 1.0 / 0.0\n" });
+  out.push({ name: "float-nan", source: "say sqrt(0.0 - 1.0)\n" });
+  out.push({ name: "float-neg0", source: "say 0.0 * (0.0 - 1.0)\n" });
+  out.push({ name: "shield-trap", source: "say 9007199254740991 + 1\n" });
+  out.push({ name: "empty-list", source: "xs = []\nsay len(xs)\n" });
+  out.push({ name: "closure-int", source: "inc(n) { return n + 1 }\nf = fn(x) { return inc(x) }\nsay f(41)\n" });
   return out;
 }
 

@@ -67,8 +67,8 @@ These are `compileMachine` failures. The program does not assemble.
 | `unbound name` | A name is used and never bound in the native program. | Add `let` or a parameter. |
 | `duplicate name` | The same name is bound twice in one block. | Rename one. |
 | `bad call name` | The callee is missing or the arity does not match. | Define it with the same number of parameters. |
-| `expression is too wide for this frame` | One expression needs more than 24 scratch slots. | Split the expression. |
-| `too many locals` | Locals plus scratch exceed 48. | Split the function. |
+| `expression is too wide for this frame` | One expression needs more than 2048 scratch slots. | Split the expression. |
+| `too many locals` | Locals plus scratch exceed 4096. | Split the function. |
 | `parse failed` | The parser threw and the native compiler wrapped it. | Fix the syntax. The wrapped text is the parser message. |
 
 ## Native runtime
