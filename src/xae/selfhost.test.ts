@@ -33,6 +33,17 @@ describe("self-hosted compiler", () => {
     const added = spawnSync(join(dir, "add"), { encoding: "utf8" });
     assert.equal(added.status, 0, added.stderr);
     assert.equal(added.stdout, "42\n");
+    const branch = emitSelf("if 1 < 2 { say 1 } else { say 0 }\n");
+    assert.ok(branch, selfhostError());
+    writeFileSync(join(dir, "if.s"), branch ?? "");
+    execFileSync("gcc", ["-o", join(dir, "if"), join(dir, "if.s")], { stdio: "pipe" });
+    assert.equal(spawnSync(join(dir, "if"), { encoding: "utf8" }).stdout, "1\n");
+    const summed = emitSelf("sum(n) {\n  s = 0\n  i = 0\n  while i < n {\n    s = s + i\n    i = i + 1\n  }\n  s\n}\nsay sum(10)\n");
+    assert.ok(summed, selfhostError());
+    writeFileSync(join(dir, "sum.s"), summed ?? "");
+    execFileSync("gcc", ["-o", join(dir, "sum"), join(dir, "sum.s")], { stdio: "pipe" });
+    assert.equal(spawnSync(join(dir, "sum"), { encoding: "utf8" }).stdout, "45\n");
+    assert.equal(emitSelf("say 1.5\n"), null);
     assert.equal(runtimeAsm().includes("#include"), false);
     assert.equal(readFileSync("src/xae/selfhost.xae", "utf8").includes("realpath"), false);
   });

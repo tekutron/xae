@@ -51,6 +51,8 @@ function corpus(): { name: string; source: string }[] {
   out.push({ name: "shield-trap", source: "say 9007199254740991 + 1\n" });
   out.push({ name: "empty-list", source: "xs = []\nsay len(xs)\n" });
   out.push({ name: "closure-int", source: "inc(n) { return n + 1 }\nf = fn(x) { return inc(x) }\nsay f(41)\n" });
+  out.push({ name: "index-concat", source: "xs = [\"a\", \"b\"]\nsay xs[0] + xs[1]\nr = seal { s: \"hi\" }\nsay r.s + r.s\n" });
+  out.push({ name: "flist-eq", source: "say [1.0] == [1.0]\nsay [1] == [1.0]\nsay [1.0]\n" });
   return out;
 }
 

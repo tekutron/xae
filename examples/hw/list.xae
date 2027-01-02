@@ -10,3 +10,5 @@ first(xs) {
   xs[0]
 }
 say first([7])
+names = ["a", "b"]
+say names[0] + names[1]

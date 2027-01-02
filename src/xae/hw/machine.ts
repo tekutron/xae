@@ -130,6 +130,9 @@ const RUNTIME_CALLS: Record<string, number> = {
   bor: 2,
   shr: 2,
   shl: 2,
+  fmt_f64: 2,
+  f64_eq: 2,
+  i_f64: 1,
 };
 
 const HOST_SYMBOL: Record<string, { symbol: string; arity: number }> = {
@@ -1037,6 +1040,9 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     if (op === "+" && (kindOf(expr.l, ctx) === "str" || kindOf(expr.r, ctx) === "str")) {
       if (kindOf(expr.l, ctx) === "vec" || kindOf(expr.r, ctx) === "vec") return callRuntime("xaert_vadd", [{ expr: expr.l, raw: true }, { expr: expr.r, raw: true }], ctx);
       return callRuntime("xaert_concat", [{ expr: expr.l, raw: true }, { expr: expr.r, raw: true }], ctx);
+    }
+    if (op === "+" && (kindOf(expr.l, ctx) !== "int" || kindOf(expr.r, ctx) !== "int") && kindOf(expr.l, ctx) !== "float" && kindOf(expr.r, ctx) !== "float") {
+      return callRuntime("xaert_add", [{ expr: expr.l, raw: true }, { expr: expr.r, raw: true }], ctx);
     }
     if ((op === "+" || op === "-" || op === "*" || op === "/" || op === "%") && kindOf(expr.l, ctx) !== "vec" && kindOf(expr.r, ctx) !== "vec" && kindOf(expr.l, ctx) !== "str" && kindOf(expr.r, ctx) !== "str") {
       const mark = ctx.scratch;

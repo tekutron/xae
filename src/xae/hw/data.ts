@@ -299,6 +299,18 @@ export function hwCall(heap: Heap, name: string, args: bigint[]): bigint {
     hwSetField(heap, args[0], nameOf(heap, args[1]), args[2]);
     return 0n;
   }
+  if (name === "xaert_add") {
+    const left = args[0] ?? 0n;
+    const right = args[1] ?? 0n;
+    if (isRef(left) || isRef(right)) {
+      const ls = isRef(left) ? objKind(heap, left) : "int";
+      const rs = isRef(right) ? objKind(heap, right) : "int";
+      if (ls === "str" || rs === "str") return hwConcat(heap, left, right);
+      if (ls === "vec" || rs === "vec") return hwVadd(heap, left, right);
+      throw new Error("can't add those values");
+    }
+    return fit(left + right);
+  }
   if (name === "xaert_concat") return hwConcat(heap, args[0], args[1]);
   if (name === "xaert_vadd") return hwVadd(heap, args[0], args[1]);
   if (name === "xaert_vsub") return hwVsub(heap, args[0], args[1]);
