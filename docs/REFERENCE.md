@@ -63,15 +63,19 @@ On the native machine every stored, returned, printed, or passed integer is chec
 say 20 / 3
 say 20 % 3
 say (0 - 7) / 2
+say div(0 - 7, 2)
 ```
 
 Expected output:
 
 ```
-6
-6
+6.66666666667
+2
+-3.5
 -3
 ```
+
+`/` divides as a float, the same way the full language does. `div(a, b)` truncates toward zero and expects integers. `%` stays the integer remainder.
 
 `say 1 / 0` compiles on the native machine and traps when it runs. See `examples/errors/divzero.xae`.
 

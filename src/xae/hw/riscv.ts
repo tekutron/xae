@@ -262,7 +262,7 @@ export function assembleRiscv(image: Image): string {
     ".Lxae_fmt:",
     '  .asciz "%ld\\n"',
     ".Lxae_ffmt:",
-    '  .asciz "%.16g\\n"',
+    '  .asciz "%.12g\\n"',
     ".Lxae_nan:",
     '  .asciz "NaN"',
     ".Lxae_inf:",

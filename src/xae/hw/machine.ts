@@ -184,6 +184,9 @@ function exprOf(expr: Expr): HwExpr {
   if (expr.type === "call" && expr.callee.type === "ident" && expr.callee.name === "push" && expr.args.length === 2) {
     return { k: "push", list: exprOf(expr.args[0]), x: exprOf(expr.args[1]) };
   }
+  if (expr.type === "call" && expr.callee.type === "ident" && expr.callee.name === "div" && expr.args.length === 2 && !fnNames.has("div")) {
+    return { k: "call", name: "div", args: expr.args.map(exprOf) };
+  }
   if (expr.type === "call" && expr.callee.type === "ident" && (expr.callee.name === "sqrt" || expr.callee.name === "exp" || expr.callee.name === "log" || expr.callee.name === "tanh") && expr.args.length === 1) {
     return { k: "math", name: expr.callee.name, x: exprOf(expr.args[0]) };
   }
@@ -391,6 +394,13 @@ function evalExpr(expr: HwExpr, env: Env, fns: Map<string, HwFn>, fuel: { n: num
   }
   if (expr.k === "call") {
     if (expr.name === "len" && expr.args.length === 1 && !fns.has("len")) return hwLen(heap, evalExpr(expr.args[0], env, fns, fuel, heap));
+    if (expr.name === "div" && expr.args.length === 2 && !fns.has("div")) {
+      const a = evalExpr(expr.args[0], env, fns, fuel, heap);
+      const b = evalExpr(expr.args[1], env, fns, fuel, heap);
+      if (isRef(a) || isRef(b)) throw new Error("div expects integers");
+      if (b === 0n) throw new Error("division by zero");
+      return fit(a / b);
+    }
     const fn = fns.get(expr.name);
     if (!fn || fn.params.length !== expr.args.length) throw new Error(`bad call ${expr.name}`);
     if (fn.extern) {
@@ -436,9 +446,14 @@ function evalExpr(expr: HwExpr, env: Env, fns: Map<string, HwFn>, fuel: { n: num
   if (expr.op === "+") return fit(l + r);
   if (expr.op === "-") return fit(l - r);
   if (expr.op === "*") return fit(l * r);
-  if (expr.op === "/" || expr.op === "%") {
-    if (r === 0n) throw new Error(expr.op === "/" ? "division by zero" : "modulo by zero");
-    return fit(expr.op === "/" ? l / r : l % r);
+  if (expr.op === "%") {
+    if (r === 0n) throw new Error("modulo by zero");
+    return fit(l % r);
+  }
+  if (expr.op === "/") {
+    if (r === 0n) throw new Error("division by zero");
+    if (runtimeMode) return fit(l / r);
+    return floatBits(Number(l) / Number(r));
   }
   const bit =
     expr.op === "<" ? l < r : expr.op === "<=" ? l <= r : expr.op === ">" ? l > r : expr.op === ">=" ? l >= r : expr.op === "==" ? l === r : l !== r;
@@ -538,15 +553,8 @@ export function showFloat(n: number): string {
   if (n === Infinity) return "Infinity";
   if (n === -Infinity) return "-Infinity";
   if (Object.is(n, -0)) return "0";
-  let text = n.toPrecision(16);
-  if (text.includes("e")) {
-    const [mant, exp] = text.split("e");
-    const clean = mant.includes(".") ? mant.replace(/0+$/, "").replace(/\.$/, "") : mant;
-    const sign = exp.startsWith("-") ? "-" : "";
-    return `${clean}e${sign}${exp.replace(/^[+-]/, "").replace(/^0+/, "") || "0"}`;
-  }
-  if (text.includes(".")) text = text.replace(/0+$/, "").replace(/\.$/, "");
-  return text;
+  if (!Number.isFinite(n)) return String(n);
+  return String(Number(n.toPrecision(12)));
 }
 
 type Wide = number | bigint | { fn: string } | { list: Wide[] };
@@ -554,6 +562,7 @@ type Wide = number | bigint | { fn: string } | { list: Wide[] };
 function wideProgram(prog: HwProg): boolean {
   const hit = (expr: HwExpr): boolean => {
     if (expr.k === "fnum" || expr.k === "fnptr" || expr.k === "callv" || expr.k === "math" || expr.k === "push") return true;
+    if (expr.k === "bin" && expr.op === "/" && !runtimeMode) return true;
     if (expr.k === "neg" || expr.k === "not" || expr.k === "len" || expr.k === "field") return hit(expr.x);
     if (expr.k === "index") return hit(expr.x) || hit(expr.i);
     if (expr.k === "vec" || expr.k === "list") return expr.items.some(hit);
@@ -579,6 +588,7 @@ function evalWide(prog: HwProg): string[] {
   const num = (v: Wide): number => (typeof v === "number" ? v : typeof v === "bigint" ? Number(v) : NaN);
   const evalE = (expr: HwExpr, env: Map<string, Wide>): Wide => {
     if (expr.k === "num") return expr.v;
+    if (expr.k === "bool") return expr.v ? TRUE_REF : FALSE_REF;
     if (expr.k === "fnum") return bitsFloat(expr.bits);
     if (expr.k === "fnptr") return { fn: expr.name };
     if (expr.k === "name") {
@@ -588,6 +598,16 @@ function evalWide(prog: HwProg): string[] {
     if (expr.k === "neg") {
       const v = evalE(expr.x, env);
       return typeof v === "number" ? -v : -(v as bigint);
+    }
+    if (expr.k === "not") {
+      const v = evalE(expr.x, env);
+      return v === FALSE_REF || v === NULL_REF ? TRUE_REF : FALSE_REF;
+    }
+    if (expr.k === "and" || expr.k === "or") {
+      const left = evalE(expr.l, env);
+      const falsy = left === FALSE_REF || left === NULL_REF;
+      if (expr.k === "and") return falsy ? left : evalE(expr.r, env);
+      return falsy ? evalE(expr.r, env) : left;
     }
     if (expr.k === "math") {
       const v = num(evalE(expr.x, env));
@@ -624,6 +644,10 @@ function evalWide(prog: HwProg): string[] {
           if (b === 0) throw new Error("division by zero");
           return a / b;
         }
+        if (expr.op === "%") {
+          if (b === 0) throw new Error("modulo by zero");
+          return a % b;
+        }
         const bit = expr.op === "<" ? a < b : expr.op === "<=" ? a <= b : expr.op === ">" ? a > b : expr.op === ">=" ? a >= b : expr.op === "==" ? a === b : a !== b;
         return boolRef(bit);
       }
@@ -632,7 +656,14 @@ function evalWide(prog: HwProg): string[] {
       if (expr.op === "+") return a + b;
       if (expr.op === "-") return a - b;
       if (expr.op === "*") return a * b;
-      if (expr.op === "/") return a / b;
+      if (expr.op === "/") {
+        if (b === 0n) throw new Error("division by zero");
+        return Number(a) / Number(b);
+      }
+      if (expr.op === "%") {
+        if (b === 0n) throw new Error("modulo by zero");
+        return a % b;
+      }
       const bit = expr.op === "<" ? a < b : expr.op === "<=" ? a <= b : expr.op === ">" ? a > b : expr.op === ">=" ? a >= b : expr.op === "==" ? a === b : a !== b;
       return boolRef(bit);
     }
@@ -640,6 +671,13 @@ function evalWide(prog: HwProg): string[] {
       const v = evalE(expr.args[0], env);
       if (!v || typeof v !== "object" || !("list" in v)) throw new Error("len expects a list");
       return BigInt(v.list.length);
+    }
+    if (expr.k === "call" && expr.name === "div" && expr.args.length === 2 && !fns.has("div")) {
+      const a = evalE(expr.args[0], env);
+      const b = evalE(expr.args[1], env);
+      if (typeof a !== "bigint" || typeof b !== "bigint") throw new Error("div expects integers");
+      if (b === 0n) throw new Error("division by zero");
+      return a / b;
     }
     if (expr.k === "call" || expr.k === "callv") {
       const name = expr.k === "call" ? expr.name : (evalE(expr.fn, env) as { fn: string }).fn;
@@ -827,6 +865,7 @@ function kindOf(expr: HwExpr, ctx: Ctx): Kind {
     const l = kindOf(expr.l, ctx);
     const r = kindOf(expr.r, ctx);
     if (expr.op === "+" && (l === "str" || r === "str")) return "str";
+    if (expr.op === "/" && !runtimeMode) return "float";
     if (l === "float" || r === "float") return expr.op === "<" || expr.op === "<=" || expr.op === ">" || expr.op === ">=" || expr.op === "==" || expr.op === "!=" ? "bool" : "float";
     if (l === "str" || r === "str") return "bool";
     if (l === "vec" || r === "vec") return "vec";
@@ -981,6 +1020,14 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     return parts;
   }
   if (expr.k === "call") {
+    if (expr.name === "div" && expr.args.length === 2 && !ctx.fns.has("div")) {
+      const need = (arg: HwExpr) => kindOf(arg, ctx) === "any" ? [...lowerExpr(arg, ctx), { op: "arg" as const, i: 0, raw: true }, { op: "call" as const, name: "xaert_need_num", n: 1, foreign: true }] : lowerExpr(arg, ctx);
+      const left = need(expr.args[0]);
+      const slotL = alloc(ctx);
+      const right = need(expr.args[1]);
+      const slotR = alloc(ctx);
+      return [...left, { op: "store", slot: slotL, proven: true }, ...right, { op: "store", slot: slotR, proven: true }, { op: "load", slot: slotL }, { op: "div", slot: slotR }];
+    }
     if (expr.name === "len" && expr.args.length === 1 && !ctx.fns.has("len") && kindOf(expr.args[0], ctx) === "flist") return [...lowerExpr(expr.args[0], ctx), { op: "fllen" }];
     if (expr.name === "len" && expr.args.length === 1 && !ctx.fns.has("len")) return callRuntime("xaert_len", [{ expr: expr.args[0], raw: true }], ctx);
     const fn = ctx.fns.get(expr.name);
@@ -1035,7 +1082,7 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     };
     return runtime("xaert_concat", [text(expr.l), text(expr.r)], [true, true], ctx);
   }
-  if (expr.k === "bin" && (kindOf(expr.l, ctx) === "float" || kindOf(expr.r, ctx) === "float")) {
+  if (expr.k === "bin" && (kindOf(expr.l, ctx) === "float" || kindOf(expr.r, ctx) === "float" || (expr.op === "/" && !runtimeMode))) {
     const numeric = (k: Kind) => k === "float" || k === "int" || k === "any";
     if (expr.op === "==" || expr.op === "!=") {
       const eq = callRuntime("xaert_eq", [{ expr: expr.l, raw: true }, { expr: expr.r, raw: true }], ctx);
@@ -1632,7 +1679,7 @@ type FnEmit = { name: string; params: number; locals: number; scratch: number; i
 
 function touchesFloat(list: HwStmt[]): boolean {
   const note = (expr: HwExpr): boolean => {
-    if (expr.k === "fnum") return true;
+    if (expr.k === "fnum" || (expr.k === "bin" && expr.op === "/" && !runtimeMode)) return true;
     if (expr.k === "neg" || expr.k === "not" || expr.k === "len" || expr.k === "field") return note(expr.x);
     if (expr.k === "index") return note(expr.x) || note(expr.i);
     if (expr.k === "and" || expr.k === "or" || expr.k === "bin") return note(expr.l) || note(expr.r);
@@ -1652,6 +1699,7 @@ function touchesData(list: HwStmt[]): boolean {
   const note = (expr: HwExpr): boolean => {
     if (expr.k === "name" && globalIds.has(expr.name)) return true;
     if (expr.k === "null" || expr.k === "bool" || expr.k === "str" || expr.k === "vec" || expr.k === "list" || expr.k === "seal" || expr.k === "field" || expr.k === "index" || expr.k === "len" || expr.k === "fnum" || expr.k === "fnptr" || expr.k === "math") return true;
+    if (expr.k === "bin" && expr.op === "/" && !runtimeMode) return true;
     if (expr.k === "neg" || expr.k === "not") return note(expr.x);
     if (expr.k === "and" || expr.k === "or" || expr.k === "bin") return note(expr.l) || note(expr.r);
     if (expr.k === "call") return expr.args.some(note);
@@ -2607,7 +2655,7 @@ export function assemble(selected: { fns: FnEmit[]; main: FnEmit; host: boolean;
     ".Lxae_fmt:",
     '  .asciz "%ld\\n"',
     ".Lxae_ffmt:",
-    '  .asciz "%.16g\\n"',
+    '  .asciz "%.12g\\n"',
     ".Lxae_nan:",
     '  .asciz "NaN"',
     ".Lxae_inf:",
@@ -3132,7 +3180,14 @@ function execFn(fns: FnEmit[], fn: FnEmit, args: bigint[], heap: Heap, strs: str
     else if (insn.op === "addi") rax = fit(rax + insn.value);
     else if (insn.op === "subi") rax = fit(rax - insn.value);
     else if (insn.op === "muli") rax = fit(rax * insn.value);
-    else if (insn.op === "div" || insn.op === "rem") {
+    else if (insn.op === "i2f") rax = floatBits(Number(rax));
+    else if (insn.op === "fdiv" || insn.op === "fadd" || insn.op === "fsub" || insn.op === "fmul") {
+      const left = bitsFloat(rax);
+      const right = bitsFloat(slots[insn.slot]);
+      if (insn.op === "fdiv" && right === 0) throw new Error("division by zero");
+      const got = insn.op === "fdiv" ? left / right : insn.op === "fadd" ? left + right : insn.op === "fsub" ? left - right : left * right;
+      rax = floatBits(got);
+    } else if (insn.op === "div" || insn.op === "rem") {
       const d = slots[insn.slot];
       if (d === 0n) throw new Error(insn.op === "div" ? "division by zero" : "modulo by zero");
       rax = fit(insn.op === "div" ? rax / d : rax % d);

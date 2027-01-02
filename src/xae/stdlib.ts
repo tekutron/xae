@@ -128,6 +128,15 @@ export function createBuiltins(permits: Set<string>, limits: Limits = DEFAULT_LI
     return n;
   });
 
+  def("div", null, (args) => {
+    expectArity("div", args, 2);
+    const a = expectNumber(args[0], "div()");
+    const b = expectNumber(args[1], "div()");
+    if (!Number.isInteger(a) || !Number.isInteger(b)) throw new Error("div expects integers");
+    if (b === 0) throw new Error("division by zero");
+    return Math.trunc(a / b);
+  });
+
   def("len", null, (args) => {
     expectArity("len", args, 1);
     const value = args[0];

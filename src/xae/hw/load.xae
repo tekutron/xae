@@ -3,9 +3,9 @@ weight_bytes(params, kind) {
     return params * 2
   }
   if kind == 2 {
-    return params * 34 / 32
+    return div(params * 34, 32)
   }
-  params * 18 / 32
+  div(params * 18, 32)
 }
 
 fits(params, kind, limit) {
@@ -13,7 +13,7 @@ fits(params, kind, limit) {
 }
 
 choose_kind(ram, params) {
-  budget = ram / 2
+  budget = div(ram, 2)
   if fits(params, 1, budget) {
     return 1
   }
@@ -38,7 +38,7 @@ choose_kind(ram, params) {
 choose_strategy(ram, params) {
   kind = choose_kind(ram, params)
   size = weight_bytes(params, kind)
-  if size <= ram / 2 {
+  if size <= div(ram, 2) {
     return 1
   }
   if size <= ram {
