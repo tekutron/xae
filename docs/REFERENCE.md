@@ -79,12 +79,9 @@ In the full language, numbers are JavaScript numbers. Overflow becomes non-finit
 
 ## Booleans and truth
 
-`true` and `false` are booleans. Comparisons return a boolean in the full language and `0` or `1` on the native machine.
+`true` and `false` are booleans. Comparisons return a boolean in the full language and on the native machine.
 
-Truth is not the same in the two runners.
-
-- Full language: only `false` and `null` are false. `0` is true. `guard 0` passes.
-- Native subset: `0` and `null` are false, the same test `if`, `while`, and `guard` use. `guard 0` fails. `examples/hw/null.xae` prints `null`, `1`, `0`, `1`, `5`, `null`, and `0`.
+Truth is the same in the two runners. Only `false` and `null` are false. `0` is true. `guard 0` passes. Comparisons print `true` or `false`. `examples/hw/null.xae` prints `null`, `true`, `false`, `true`, `5`, `null`, `0`, and `null`.
 
 `examples/lang/truth.xae` prints:
 

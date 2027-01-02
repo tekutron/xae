@@ -8,7 +8,7 @@ Round 1 put text, vectors, and records on x86-64 and AArch64.
 
 Round 2 adds `guard` and a `range` step that is computed at run time.
 
-- `guard cond` stops the program when `cond` is zero, the same test `if` and `while` use in this subset, and prints `guard failed`.
+- `guard cond` stops the program when `cond` is `false` or `null`, the same test `if` and `while` use, and prints `guard failed`. `guard 0` passes.
 - `guard cond : message` prints that message instead. The message is any value this subset can show, and it is evaluated only when the guard fails.
 - `for i in range(start, end, step)` takes a step that is not a constant. The step is read once. Zero traps with `range() step cannot be 0`. A positive step walks `i < end`; a negative step walks `i > end`. A constant step, including a constant zero, is still decided while compiling.
 
@@ -56,18 +56,14 @@ Done: text, `vec`, `seal`, `guard` with and without a message, and `for i in ran
 
 A value that dies is returned to a free list. The heap is a reserved region whose ceiling is one quarter of the host's RAM (`hw.memsize` on macOS, `sysinfo` on Linux). Pages are committed as values are allocated. A loop that builds a temporary `vec` and drops it each pass reuses those pages. Values that are still held must fit under that ceiling. Past it the runtime stops and does not write past the reservation. The allocator, the text, vector, list, and record routines, and `say` of those values are Xae in `src/xae/hw/runtime.xae`. `examples/hw/grow.xae` asks for 8388608 bytes and prints `1`.
 
-`src/xae/hw/load.xae` is the RAM-adaptive loader, in Xae, and it runs on x86-64 and AArch64. `src/xae/hw/kernels.xae` is the CPU inference math in Xae. The native subset is still integers, so those kernels run in the full language. `backend(metal)` returns 1 when the caller asks for Metal and 0 otherwise. The remaining non-Xae files are listed in `docs/NONXAE.md`.
+`src/xae/hw/load.xae` is the RAM-adaptive loader, in Xae, and it runs on x86-64 and AArch64. `src/xae/hw/kernels.xae` is the CPU inference math in Xae. Those kernels compile on the native machine, including float lists. `backend(metal)` returns 1 when the caller asks for Metal and 0 otherwise. `backend(false)` and `backend(0)` both return 0. The remaining non-Xae files are listed in `docs/NONXAE.md`.
 
-Done since the heap reclaim: UTF-8 text (`len` counts code points), the bracket list `[1, 2]` as its own value (`say` prints `[1, 2, 3]`, distinct from `vec`), and `null`. `null` is false in `if`, `while`, and `guard`. `null == null` is 1. `null == 0` is 0. Zero is still false here.
+Done since the heap reclaim: UTF-8 text (`len` counts code points), the bracket list `[1, 2]` as its own value (`say` prints `[1, 2, 3]`, distinct from `vec`), and `null`. `null` is false in `if`, `while`, and `guard`. `null == null` is true. `null == 0` is false. Zero is true.
 
 Left, in this order:
 
 1. A real PTX device. `runKernel` is the execution this machine can check. Guard and a runtime step are in the instruction list; they are not launched on a GPU here.
-2. Full-language truth for zero. This subset treats zero as false, matching its own `if` and `while`. The rest of Xae treats only `false` and `null` as false, so `guard 0` fails here and would pass there.
-
-Known bugs:
-
-- A function parameter is shielded as an integer unless the body indexes it, reads a field, or stores it in a list. `fn id(v) { return v }` still traps on a pointer.
+wasm32 runs the integer, float, and boolean subset, including `fib` and float printing. Text, lists, records, `null`, and `guard` stay off that target until the heap is lowered there. A program that needs those values is rejected at compile time.
 
 The argument-register bug is fixed. A recursive call no longer reads its first argument from a caller-saved register after the call returns. `fib(10)` is 55 on x86-64 and on AArch64, and `fib(32)` is 2178309. The speed of that function, and of the integer sum, is recorded in `docs/LAYER0.md`.
 

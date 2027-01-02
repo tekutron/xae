@@ -10,6 +10,17 @@ export type Obj =
   | { k: "seal"; fields: { name: string; v: bigint }[] };
 
 export const NULL_REF = TAG;
+/** Distinct from integer 0 and 1, so zero stays truthy. */
+export const FALSE_REF = TAG | 1n;
+export const TRUE_REF = TAG | 2n;
+
+export function isBool(v: bigint): boolean {
+  return v === FALSE_REF || v === TRUE_REF;
+}
+
+export function boolRef(v: boolean): bigint {
+  return v ? TRUE_REF : FALSE_REF;
+}
 
 export function isNull(v: bigint): boolean {
   return v === NULL_REF;
@@ -68,6 +79,8 @@ function fit(v: bigint): bigint {
 
 export function show(heap: Heap, v: bigint, nested: boolean): string {
   if (isNull(v)) return "null";
+  if (v === TRUE_REF) return "true";
+  if (v === FALSE_REF) return "false";
   if (!isRef(v)) return v.toString();
   const item = obj(heap, v);
   if (item.k === "str") return nested ? JSON.stringify(item.s) : item.s;
@@ -221,7 +234,7 @@ export function hwVdiv(heap: Heap, a: bigint, b: bigint): bigint {
 }
 
 export function hwEq(heap: Heap, a: bigint, b: bigint): bigint {
-  if (isNull(a) || isNull(b)) return a === b ? 1n : 0n;
+  if (isNull(a) || isNull(b) || isBool(a) || isBool(b)) return a === b ? 1n : 0n;
   if (!isRef(a) && !isRef(b)) return a === b ? 1n : 0n;
   if (!isRef(a) || !isRef(b)) return 0n;
   const left = obj(heap, a);

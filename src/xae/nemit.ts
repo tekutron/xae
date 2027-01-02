@@ -845,7 +845,8 @@ ${pad}}`;
   private prelude(): string {
     const files = this.permits.has("files") ? 1 : 0;
     const clock = this.permits.has("clock") ? 1 : 0;
-    return `#define _POSIX_C_SOURCE 200809L
+    return `#define _XOPEN_SOURCE 700
+#define _POSIX_C_SOURCE 200809L
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

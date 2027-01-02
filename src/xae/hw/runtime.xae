@@ -342,6 +342,30 @@ xaert_list_new(n) {
   tag_of(h)
 }
 
+xaert_list_push(obj, value) {
+  if is_ref(obj) == 0 {
+    sys_quit(1)
+  }
+  h = raw_of(obj)
+  if ld64(h) != 4 {
+    sys_quit(1)
+  }
+  n = ld64(h + 8)
+  next = xaert_list_new(n + 1)
+  nh = raw_of(next)
+  i = 0
+  while i < n {
+    st64(nh + 16 + i * 8, xaert_retain(ld64(h + 16 + i * 8)))
+    i = i + 1
+  }
+  held = value
+  if is_ref(value) == 0 {
+    held = fitv(value)
+  }
+  st64(nh + 16 + n * 8, xaert_retain(held))
+  next
+}
+
 xaert_list_set(obj, i, value) {
   h = raw_of(obj)
   n = ld64(h + 8)
@@ -532,6 +556,19 @@ show_at(v, nested, at) {
     at = put_at(at, 117)
     at = put_at(at, 108)
     return put_at(at, 108)
+  }
+  if kind == 7 {
+    at = put_at(at, 102)
+    at = put_at(at, 97)
+    at = put_at(at, 108)
+    at = put_at(at, 115)
+    return put_at(at, 101)
+  }
+  if kind == 8 {
+    at = put_at(at, 116)
+    at = put_at(at, 114)
+    at = put_at(at, 117)
+    return put_at(at, 101)
   }
   if kind == 1 {
     if nested {
@@ -781,6 +818,12 @@ xaert_eq(a, b) {
   if kind == 5 {
     return 1
   }
+  if kind == 7 {
+    return 1
+  }
+  if kind == 8 {
+    return 1
+  }
   if kind == 1 {
     return same_name(ha + 16, hb + 16)
   }
@@ -937,6 +980,73 @@ xaert_flist_push(obj, value) {
   st64(data + n * 8, value)
   st64(h + 8, n + 1)
   obj
+}
+
+path_bytes(path) {
+  if is_ref(path) == 0 {
+    sys_quit(1)
+  }
+  h = raw_of(path)
+  if ld64(h) != 1 {
+    sys_quit(1)
+  }
+  h + 16
+}
+
+xaert_slurp(path) {
+  p = path_bytes(path)
+  fd = sys_open(p)
+  if fd < 0 {
+    sys_quit(1)
+  }
+  cap = 4096
+  bufp = bump(cap)
+  n = 0
+  more = 1
+  while more != 0 {
+    if n + 1024 > cap {
+      cap = cap * 2
+      grown = bump(cap)
+      i = 0
+      while i < n {
+        st8(grown + i, ld8(bufp + i))
+        i = i + 1
+      }
+      bufp = grown
+    }
+    got = sys_read(fd, bufp + n, 1024)
+    if got < 0 {
+      sys_quit(1)
+    }
+    if got == 0 {
+      more = 0
+    }
+    n = n + got
+  }
+  sys_close(fd)
+  fresh_copy(bufp, n, points_of(bufp, n))
+}
+
+xaert_spit(path, text) {
+  p = path_bytes(path)
+  if is_ref(text) == 0 {
+    sys_quit(1)
+  }
+  h = raw_of(text)
+  if ld64(h) != 1 {
+    sys_quit(1)
+  }
+  fd = sys_creat(p)
+  if fd < 0 {
+    sys_quit(1)
+  }
+  n = bytes_of(text)
+  wrote = sys_write(fd, h + 16, n)
+  sys_close(fd)
+  if wrote != n {
+    sys_quit(1)
+  }
+  0
 }
 
 xaert_layer(n) {

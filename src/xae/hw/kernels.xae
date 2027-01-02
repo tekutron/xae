@@ -1,4 +1,7 @@
 backend(metal) {
+  if metal == 0 {
+    return 0
+  }
   if metal {
     return 1
   }

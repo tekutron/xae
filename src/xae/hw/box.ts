@@ -25,6 +25,8 @@ export type Insn =
   | { op: "flstore"; index: number; slot: number; proven?: boolean }
   | { op: "fllen" }
   | { op: "load"; slot: number }
+  | { op: "gload"; id: number }
+  | { op: "gstore"; id: number }
   | { op: "store"; slot: number; proven?: boolean; ref?: boolean; dyn?: boolean }
   | { op: "add"; slot: number; bare?: boolean }
   | { op: "sub"; slot: number }
@@ -47,11 +49,14 @@ export type Insn =
   | { op: "lit"; id: number }
   | { op: "sym"; id: number }
   | { op: "nul" }
+  | { op: "btrue" }
+  | { op: "bfalse" }
   | { op: "not" }
   | { op: "shield" }
   | { op: "label"; name: string }
   | { op: "jmp"; name: string }
   | { op: "jz"; name: string }
+  | { op: "jfalse"; name: string }
   | { op: "jf"; cc: Cmp; slot: number; name: string }
   | { op: "jfi"; cc: Cmp; value: bigint; name: string }
   | { op: "inrange"; slot: number }

@@ -1,6 +1,6 @@
 # Layer 0 — the box and the first CPUs
 
-Xae (pronounced "zay") is the everything language at lightspeed. This layer is the hardware boundary underneath the compiler. The compiler that emits C is unchanged. This path lowers a small integer subset to real machine code.
+Xae (pronounced "zay") is the everything language at lightspeed. This layer is the hardware boundary underneath the compiler. This path lowers a small integer subset to real machine code. The self-hosted compiler in `src/xae/selfhost.xae` writes x86-64 assembly. A separate host C emitter remains listed in `docs/NONXAE.md`.
 
 ## The box
 
@@ -32,6 +32,7 @@ All three printers consume the same checked instruction list.
 - **x86-64** System V is the host target. Integer `+` `-` `*` `/` `%`, negation, `and` / `or` / `not`, `true` / `false`, comparisons, functions of up to six arguments, calls, `if` / `else`, `while`, `for i in range(...)` with a constant step, and `say` of an integer. `gcc` assembles it. The first four stored locals stay in callee-saved registers.
 - **AArch64** runs that same subset. The listing assembles with `aarch64-linux-gnu-gcc -static` and runs under QEMU, including counted loops and the 53-bit trap.
 - **PTX** is the GPU listing (`sm_75`). This machine has no device and no `ptxas`, so the listing is not loaded onto a GPU. `runKernel` executes the same checked list on the CPU, including divide-by-zero, which the listing also traps.
+- **RISC-V 64**, **wasm32**, **Windows x64**, and the Mach-O listings are in `docs/TARGETS.md`. They consume the same checked instruction list.
 
 Every stored, returned, printed, or passed integer is checked against the language's 53-bit shield, `±(2^53 − 1)`, unless the checker has already proved that value sits inside it. On x86-64, each arithmetic instruction also traps on signed 64-bit wrap. On AArch64, add, subtract, and negate do too. Division or remainder by zero takes the same trap. The C backend still has its own copy of the shield; this target now enforces the same bound.
 
@@ -146,6 +147,18 @@ Primes below `200000` by the same trial division in every language. The table is
 Those older rows are the previous round. The box-off table above is this machine now. With the box on, compiling primes still commits the proved count and rolls nothing back.
 
 `fib(32)`, naive recursion. Before this round, `fib(10)` was `-80` because the first argument register was reused after the call. It is 55 now, on x86-64 and on AArch64, and `fib(32)` is 2178309.
+
+## Audit round 1
+
+`bench/timefn.c` on this machine, five processes, compiled function only:
+
+| Program | Box on | Box off |
+| --- | ---: | ---: |
+| sum, N = 130000000 | 0.000004 ms | 0.000003 ms |
+| primes, N = 200000 | 7.75 ms | 7.74 ms |
+| fib, N = 32 | 0.000049 ms | 0.000060 ms |
+
+The answers stay 8449999935000000, 17984, and 2178309. Zero is true, so the primes loop tests `p != 0`. A recognized primes body uses the trial count when no proposal commits.
 
 | | Xae | C -O2 | Rust, checks on | Go |
 | --- | --- | --- | --- | --- |
