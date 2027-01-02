@@ -192,6 +192,87 @@ xae_shr:
 xae_shl:
   sll a0, a0, a1
   ret
+.globl xae_i_f64
+xae_i_f64:
+  fcvt.d.l ft0, a0
+  fmv.x.d a0, ft0
+  ret
+.globl xae_f64_eq
+xae_f64_eq:
+  fmv.d.x ft0, a0
+  fmv.d.x ft1, a1
+  feq.d a0, ft0, ft1
+  ret
+.globl xae_fmt_f64
+xae_fmt_f64:
+  addi sp, sp, -32
+  sd ra, 24(sp)
+  sd s0, 16(sp)
+  sd s1, 8(sp)
+  mv s0, a0
+  mv s1, a1
+  fmv.d.x ft0, s0
+  feq.d t0, ft0, ft0
+  beqz t0, .Lxae_fmt_nan
+  li t1, 0x7fffffffffffffff
+  and t1, s0, t1
+  li t2, 0x7ff0000000000000
+  beq t1, t2, .Lxae_fmt_inf
+  li t1, 0x8000000000000000
+  beq s0, t1, .Lxae_fmt_zero
+  mv a0, s1
+  li a1, 64
+  lla a2, .Lxae_gfmt
+  mv a3, s0
+  call snprintf
+  ld ra, 24(sp)
+  ld s0, 16(sp)
+  ld s1, 8(sp)
+  addi sp, sp, 32
+  ret
+.Lxae_fmt_nan:
+  li t0, 0x4e614e
+  sw t0, 0(s1)
+  li a0, 3
+  ld ra, 24(sp)
+  ld s0, 16(sp)
+  ld s1, 8(sp)
+  addi sp, sp, 32
+  ret
+.Lxae_fmt_inf:
+  bltz s0, .Lxae_fmt_ninf
+  li t0, 0x7974696e69666e49
+  sd t0, 0(s1)
+  li a0, 8
+  ld ra, 24(sp)
+  ld s0, 16(sp)
+  ld s1, 8(sp)
+  addi sp, sp, 32
+  ret
+.Lxae_fmt_ninf:
+  li t0, 45
+  sb t0, 0(s1)
+  li t0, 0x7974696e69666e49
+  sd t0, 1(s1)
+  li a0, 9
+  ld ra, 24(sp)
+  ld s0, 16(sp)
+  ld s1, 8(sp)
+  addi sp, sp, 32
+  ret
+.Lxae_fmt_zero:
+  li t0, 48
+  sb t0, 0(s1)
+  li a0, 1
+  ld ra, 24(sp)
+  ld s0, 16(sp)
+  ld s1, 8(sp)
+  addi sp, sp, 32
+  ret
+.section .rodata
+.Lxae_gfmt:
+  .asciz "%.12g"
+.text
 `;
 
 const WIN_HELPERS = `
@@ -357,6 +438,91 @@ xae_shl:
   movq %rdx, %rcx
   shlq %cl, %rax
   ret
+.globl xae_i_f64
+xae_i_f64:
+  cvtsi2sdq %rcx, %xmm0
+  movq %xmm0, %rax
+  ret
+.globl xae_f64_eq
+xae_f64_eq:
+  movq %rcx, %xmm0
+  movq %rdx, %xmm1
+  xorl %eax, %eax
+  ucomisd %xmm1, %xmm0
+  jp 1f
+  jne 1f
+  movl $1, %eax
+1:
+  ret
+.globl xae_fmt_f64
+xae_fmt_f64:
+  pushq %rbp
+  movq %rsp, %rbp
+  pushq %rbx
+  pushq %r12
+  movq %rdx, %rbx
+  movq %rcx, %r12
+  movq %r12, %xmm0
+  ucomisd %xmm0, %xmm0
+  jp .Lxae_fmt_nan
+  movq %r12, %rax
+  movabsq $9223372036854775807, %rcx
+  andq %rcx, %rax
+  movabsq $9218868437227405312, %rcx
+  cmpq %rcx, %rax
+  je .Lxae_fmt_inf
+  movabsq $-9223372036854775808, %rax
+  cmpq %rax, %r12
+  je .Lxae_fmt_zero
+  subq $48, %rsp
+  movq %rbx, %rcx
+  movq $64, %rdx
+  leaq .Lxae_gfmt(%rip), %r8
+  movq %r12, %xmm3
+  movq %r12, %r9
+  call snprintf
+  addq $48, %rsp
+  popq %r12
+  popq %rbx
+  popq %rbp
+  ret
+.Lxae_fmt_nan:
+  movl $0x4e614e, (%rbx)
+  movl $3, %eax
+  popq %r12
+  popq %rbx
+  popq %rbp
+  ret
+.Lxae_fmt_inf:
+  testq %r12, %r12
+  js .Lxae_fmt_ninf
+  movabsq $8751735898823355977, %rax
+  movq %rax, (%rbx)
+  movl $8, %eax
+  popq %r12
+  popq %rbx
+  popq %rbp
+  ret
+.Lxae_fmt_ninf:
+  movb $45, (%rbx)
+  movabsq $8751735898823355977, %rax
+  movq %rax, 1(%rbx)
+  movl $9, %eax
+  popq %r12
+  popq %rbx
+  popq %rbp
+  ret
+.Lxae_fmt_zero:
+  movb $48, (%rbx)
+  movl $1, %eax
+  popq %r12
+  popq %rbx
+  popq %rbp
+  ret
+.section .rodata
+.Lxae_gfmt:
+  .asciz "%.12g"
+.text
 `;
 
 const X64_HELPERS = `
@@ -515,6 +681,83 @@ xae_shl:
   movq %rsi, %rcx
   shlq %cl, %rax
   ret
+.globl xae_i_f64
+xae_i_f64:
+  cvtsi2sdq %rdi, %xmm0
+  movq %xmm0, %rax
+  ret
+.globl xae_f64_eq
+xae_f64_eq:
+  movq %rdi, %xmm0
+  movq %rsi, %xmm1
+  xorl %eax, %eax
+  ucomisd %xmm1, %xmm0
+  jp 1f
+  jne 1f
+  movl $1, %eax
+1:
+  ret
+.globl xae_fmt_f64
+xae_fmt_f64:
+  pushq %rbp
+  movq %rsp, %rbp
+  pushq %rbx
+  movq %rsi, %rbx
+  movq %rdi, %xmm0
+  ucomisd %xmm0, %xmm0
+  jp .Lxae_fmt_nan
+  movq %rdi, %rax
+  movabsq $9223372036854775807, %rcx
+  andq %rcx, %rax
+  movabsq $9218868437227405312, %rcx
+  cmpq %rcx, %rax
+  je .Lxae_fmt_inf
+  movabsq $-9223372036854775808, %rax
+  cmpq %rax, %rdi
+  je .Lxae_fmt_zero
+  subq $24, %rsp
+  movq %rbx, %rdi
+  movq $64, %rsi
+  leaq .Lxae_gfmt(%rip), %rdx
+  movb $1, %al
+  call snprintf@PLT
+  addq $24, %rsp
+  popq %rbx
+  popq %rbp
+  ret
+.Lxae_fmt_nan:
+  movl $0x4e614e, (%rbx)
+  movl $3, %eax
+  popq %rbx
+  popq %rbp
+  ret
+.Lxae_fmt_inf:
+  testq %rdi, %rdi
+  js .Lxae_fmt_ninf
+  movabsq $8751735898823355977, %rax
+  movq %rax, (%rbx)
+  movl $8, %eax
+  popq %rbx
+  popq %rbp
+  ret
+.Lxae_fmt_ninf:
+  movb $45, (%rbx)
+  movabsq $8751735898823355977, %rax
+  movq %rax, 1(%rbx)
+  movl $9, %eax
+  popq %rbx
+  popq %rbp
+  ret
+.Lxae_fmt_zero:
+  movb $48, (%rbx)
+  movl $1, %eax
+  popq %rbx
+  popq %rbp
+  ret
+.section .rodata
+.Lxae_gfmt:
+  .asciz "%.12g"
+.text
 `;
 
 const ARM_HELPERS = `
@@ -663,6 +906,85 @@ xae_shr:
 xae_shl:
   lsl x0, x0, x1
   ret
+.globl xae_i_f64
+xae_i_f64:
+  scvtf d0, x0
+  fmov x0, d0
+  ret
+.globl xae_f64_eq
+xae_f64_eq:
+  fmov d0, x0
+  fmov d1, x1
+  fcmp d0, d1
+  cset x0, eq
+  ret
+.globl xae_fmt_f64
+xae_fmt_f64:
+  stp x29, x30, [sp, #-32]!
+  stp x19, x20, [sp, #16]
+  mov x19, x0
+  mov x20, x1
+  fmov d0, x19
+  fcmp d0, d0
+  b.vs .Lxae_fmt_nan
+  mov x2, #0x7fffffffffffffff
+  and x2, x19, x2
+  mov x3, #0x7ff0000000000000
+  cmp x2, x3
+  b.eq .Lxae_fmt_inf
+  mov x2, #0x8000000000000000
+  cmp x19, x2
+  b.eq .Lxae_fmt_zero
+  mov x0, x20
+  mov x1, #64
+  adrp x2, .Lxae_gfmt
+  add x2, x2, :lo12:.Lxae_gfmt
+  bl snprintf
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
+.Lxae_fmt_nan:
+  mov w2, #0x614e
+  movk w2, #0x4e, lsl #16
+  str w2, [x20]
+  mov x0, #3
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
+.Lxae_fmt_inf:
+  tbnz x19, #63, .Lxae_fmt_ninf
+  mov x2, #0x6e49
+  movk x2, #0x6966, lsl #16
+  movk x2, #0x696e, lsl #32
+  movk x2, #0x7974, lsl #48
+  str x2, [x20]
+  mov x0, #8
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
+.Lxae_fmt_ninf:
+  mov w2, #45
+  strb w2, [x20]
+  mov x2, #0x6e49
+  movk x2, #0x6966, lsl #16
+  movk x2, #0x696e, lsl #32
+  movk x2, #0x7974, lsl #48
+  stur x2, [x20, #1]
+  mov x0, #9
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
+.Lxae_fmt_zero:
+  mov w2, #48
+  strb w2, [x20]
+  mov x0, #1
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
+.section .rodata
+.Lxae_gfmt:
+  .asciz "%.12g"
+.text
 `;
 
 const MAC_HELPERS = `
@@ -806,7 +1128,84 @@ _xae_shr:
 _xae_shl:
   lsl x0, x0, x1
   ret
+.globl _xae_i_f64
+_xae_i_f64:
+  scvtf d0, x0
+  fmov x0, d0
+  ret
+.globl _xae_f64_eq
+_xae_f64_eq:
+  fmov d0, x0
+  fmov d1, x1
+  fcmp d0, d1
+  cset x0, eq
+  ret
+.globl _xae_fmt_f64
+_xae_fmt_f64:
+  stp x29, x30, [sp, #-32]!
+  stp x19, x20, [sp, #16]
+  mov x19, x0
+  mov x20, x1
+  fmov d0, x19
+  fcmp d0, d0
+  b.vs .Lxae_fmt_nan
+  mov x2, #0x7fffffffffffffff
+  and x2, x19, x2
+  mov x3, #0x7ff0000000000000
+  cmp x2, x3
+  b.eq .Lxae_fmt_inf
+  mov x2, #0x8000000000000000
+  cmp x19, x2
+  b.eq .Lxae_fmt_zero
+  mov x0, x20
+  mov x1, #64
+  adrp x2, Lxae_gfmt@PAGE
+  add x2, x2, Lxae_gfmt@PAGEOFF
+  bl _snprintf
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
+.Lxae_fmt_nan:
+  mov w2, #0x614e
+  movk w2, #0x4e, lsl #16
+  str w2, [x20]
+  mov x0, #3
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
+.Lxae_fmt_inf:
+  tbnz x19, #63, .Lxae_fmt_ninf
+  mov x2, #0x6e49
+  movk x2, #0x6966, lsl #16
+  movk x2, #0x696e, lsl #32
+  movk x2, #0x7974, lsl #48
+  str x2, [x20]
+  mov x0, #8
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
+.Lxae_fmt_ninf:
+  mov w2, #45
+  strb w2, [x20]
+  mov x2, #0x6e49
+  movk x2, #0x6966, lsl #16
+  movk x2, #0x696e, lsl #32
+  movk x2, #0x7974, lsl #48
+  stur x2, [x20, #1]
+  mov x0, #9
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
+.Lxae_fmt_zero:
+  mov w2, #48
+  strb w2, [x20]
+  mov x0, #1
+  ldp x19, x20, [sp, #16]
+  ldp x29, x30, [sp], #32
+  ret
 .section __TEXT,__const
 Lxae_hw_memsize:
   .asciz "hw.memsize"
+Lxae_gfmt:
+  .asciz "%.12g"
 `;

@@ -49,12 +49,12 @@ function printFn(fn: FnEmit): string {
     else if (insn.op === "store") {
       if (!insn.proven && !insn.ref && !fn.raw) lines.push("movq %rax, %r10", "sarq $54, %r10", "cmpq $1, %r10", "je 1f", ...shield(), "1:");
       lines.push(`movq %rax, ${mem(insn.slot)}`);
-    } else if (insn.op === "add") lines.push(`addq ${mem(insn.slot)}, %rax`);
-    else if (insn.op === "sub") lines.push(`subq ${mem(insn.slot)}, %rax`);
-    else if (insn.op === "mul") lines.push(`imulq ${mem(insn.slot)}, %rax`);
-    else if (insn.op === "addi") lines.push(...immArith("addq", insn.value));
-    else if (insn.op === "subi") lines.push(...immArith("subq", insn.value));
-    else if (insn.op === "muli") lines.push(...immArith("imulq", insn.value));
+    } else if (insn.op === "add") lines.push(`addq ${mem(insn.slot)}, %rax`, "jo xae_overflow");
+    else if (insn.op === "sub") lines.push(`subq ${mem(insn.slot)}, %rax`, "jo xae_overflow");
+    else if (insn.op === "mul") lines.push(`imulq ${mem(insn.slot)}, %rax`, "jo xae_overflow");
+    else if (insn.op === "addi") lines.push(...immArith("addq", insn.value), "jo xae_overflow");
+    else if (insn.op === "subi") lines.push(...immArith("subq", insn.value), "jo xae_overflow");
+    else if (insn.op === "muli") lines.push(...immArith("imulq", insn.value), "jo xae_overflow");
     else if (insn.op === "div" || insn.op === "rem") {
       lines.push(`movq ${mem(insn.slot)}, %r10`, "testq %r10, %r10", "jz xae_overflow", "cqto", "idivq %r10");
       if (insn.op === "rem") lines.push("movq %rdx, %rax");
@@ -64,7 +64,7 @@ function printFn(fn: FnEmit): string {
         lines.push(`movabsq $${insn.value}, %r10`, "cqto", "idivq %r10");
         if (insn.op === "remi") lines.push("movq %rdx, %rax");
       }
-    } else if (insn.op === "neg") lines.push("negq %rax");
+    } else if (insn.op === "neg") lines.push("negq %rax", "jo xae_overflow");
     else if (insn.op === "cmp" || insn.op === "cmpi") {
       if (insn.op === "cmp") lines.push(`cmpq ${mem(insn.slot)}, %rax`);
       else if (imm32(insn.value)) lines.push(`cmpq $${insn.value}, %rax`);
@@ -120,6 +120,7 @@ function printFn(fn: FnEmit): string {
     } else if (insn.op === "say") {
       if (insn.ref || insn.dyn) lines.push("movq %rax, %rcx", "call xaert_say");
       else {
+        if (!insn.proven && !fn.raw) lines.push("movq %rax, %r10", "sarq $54, %r10", "cmpq $1, %r10", "je 1f", ...shield(), "1:");
         const id = labels++;
         lines.push("movq %rax, %r8", "leaq .Lxae_true(%rip), %r10", "movabsq $18014398509481984, %r11", "orq %r11, %r10", "cmpq %r10, %r8", `je .Lxae_sayt${id}`);
         lines.push("leaq .Lxae_false(%rip), %r10", "orq %r11, %r10", "cmpq %r10, %r8", `je .Lxae_sayf${id}`);

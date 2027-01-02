@@ -12,6 +12,8 @@ labelN = 0
 ch = ""
 w = ""
 more = 0
+going = 0
+open = 0
 letters = ""
 i = 0
 name = ""
@@ -20,6 +22,7 @@ fail = ""
 end = ""
 head = ""
 start = 0
+before = 0
 save = 0
 ew = ""
 argc = 0
@@ -31,6 +34,19 @@ line = ""
 seen = "\n"
 scan = 0
 names = ""
+bad = 0
+p1 = ""
+p2 = ""
+destName = ""
+fname = ""
+bd = 0
+o1 = 0
+o2 = 0
+o3 = 0
+o4 = 0
+o5 = 0
+o6 = 0
+skipN = 0
 
 at(i) {
   if i < 0 { return "" }
@@ -69,26 +85,27 @@ alpha(ch) {
 }
 
 skip() {
-  more = 1
-  while more != 0 {
-    more = 0
+  going = 1
+  while going != 0 {
+    going = 0
     if pos < len(src) {
       ch = at(pos)
       if ch == " " { pos = pos + 1
-    more = 1
+    going = 1
   }
       if ch == "\t" { pos = pos + 1
-    more = 1
+    going = 1
   }
       if ch == "\n" { pos = pos + 1
-    more = 1
+    going = 1
   }
       if ch == "#" {
         while pos < len(src) {
-          if at(pos) == "\n" { pos = len(src) }
-          else { pos = pos + 1 }
+          if at(pos) == "\n" { pos = pos + 1
+        going = 0
+      } else { pos = pos + 1 }
         }
-        more = 1
+        going = 1
       }
     }
   }
@@ -98,21 +115,21 @@ skip() {
 word() {
   skip()
   w = ""
-  more = 1
-  while more != 0 {
-    more = 0
+  going = 1
+  while going != 0 {
+    going = 0
     if pos < len(src) {
       ch = at(pos)
       if alpha(ch) != 0 {
         w = w + ch
         pos = pos + 1
-        more = 1
+        going = 1
       } else {
         if digit(ch) != 0 {
           if w != "" {
             w = w + ch
             pos = pos + 1
-            more = 1
+            going = 1
           }
         }
       }
@@ -128,14 +145,14 @@ number() {
     w = "-"
     pos = pos + 1
   }
-  more = 1
-  while more != 0 {
-    more = 0
+  going = 1
+  while going != 0 {
+    going = 0
     if pos < len(src) {
       if digit(at(pos)) != 0 {
         w = w + at(pos)
         pos = pos + 1
-        more = 1
+        going = 1
       }
     }
   }
@@ -189,6 +206,20 @@ compileMul() {
       emit("  movq %rax, %rcx\n  popq %rax\n  imulq %rcx, %rax\n  jo xae_overflow\n")
       more = 1
     }
+    if at(pos) == "/" {
+      pos = pos + 1
+      emit("  pushq %rax\n")
+      compileAtom()
+      emit("  movq %rax, %rcx\n  popq %rax\n  cmpq $0, %rcx\n  je xae_overflow\n  cqto\n  idivq %rcx\n")
+      more = 1
+    }
+    if at(pos) == "%" {
+      pos = pos + 1
+      emit("  pushq %rax\n")
+      compileAtom()
+      emit("  movq %rax, %rcx\n  popq %rax\n  cmpq $0, %rcx\n  je xae_overflow\n  cqto\n  idivq %rcx\n  movq %rdx, %rax\n")
+      more = 1
+    }
   }
   0
 }
@@ -203,9 +234,17 @@ compileAtom() {
     emit("  movq $" + number() + ", %rax\n")
     return 0
   }
+  if at(pos) == "(" {
+    pos = pos + 1
+    compileExpr()
+    skip()
+    if at(pos) == ")" { pos = pos + 1 }
+    return 0
+  }
   name = word()
   skip()
   if at(pos) == "(" {
+    fname = name
     pos = pos + 1
     compileExpr()
     emit("  pushq %rax\n")
@@ -225,8 +264,18 @@ compileAtom() {
     if argc == 1 {
       emit("  popq %rdi\n")
     }
-    emit("  call xae_" + name + "\n")
+    emit("  call xae_" + fname + "\n")
     return 0
+  }
+  if inFn != 0 {
+    if name == p1 {
+      emit("  movq -8(%rbp), %rax\n")
+      return 0
+    }
+    if name == p2 {
+      emit("  movq -16(%rbp), %rax\n")
+      return 0
+    }
   }
   emit("  movq " + name + "(%rip), %rax\n")
   0
@@ -257,6 +306,9 @@ compileCond(fail) {
     if at(pos) == "=" { pos = pos + 1 }
     op = "jne"
   }
+  if op == "" {
+    return 0
+  }
   emit("  pushq %rax\n")
   compileExpr()
   emit("  movq %rax, %rcx\n  popq %rax\n  cmpq %rcx, %rax\n  " + op + " " + fail + "\n")
@@ -264,19 +316,40 @@ compileCond(fail) {
 }
 
 compileBlock() {
+  bd = bd + 1
+  if bd == 1 { o1 = open }
+  if bd == 2 { o2 = open }
+  if bd == 3 { o3 = open }
+  if bd == 4 { o4 = open }
+  if bd == 5 { o5 = open }
+  if bd == 6 { o6 = open }
   skip()
   if at(pos) == "{" { pos = pos + 1 }
-  more = 1
-  while more != 0 {
+  open = 1
+  while open != 0 {
     skip()
-    if pos >= len(src) { more = 0 }
+    if pos >= len(src) { open = 0 }
     if at(pos) == "}" {
       pos = pos + 1
-      more = 0
+      open = 0
     } else {
-      if more != 0 { compileStmt() }
+      if open != 0 {
+        before = pos
+        compileStmt()
+        if pos <= before {
+          bad = 1
+          open = 0
+        }
+      }
     }
   }
+  if bd == 1 { open = o1 }
+  if bd == 2 { open = o2 }
+  if bd == 3 { open = o3 }
+  if bd == 4 { open = o4 }
+  if bd == 5 { open = o5 }
+  if bd == 6 { open = o6 }
+  bd = bd - 1
   0
 }
 
@@ -322,25 +395,100 @@ compileStmt() {
   }
   skip()
   if at(pos) == "(" {
-    pos = start
-    compileExpr()
-    return 0
+    fname = w
+    save = pos
+    pos = pos + 1
+    skip()
+    if at(pos) != ")" {
+      word()
+      skip()
+    }
+    if at(pos) == "," {
+      pos = pos + 1
+      word()
+      skip()
+    }
+    if at(pos) == ")" { pos = pos + 1 }
+    skip()
+    if at(pos) == "{" {
+      pos = save
+      w = fname
+    } else {
+      pos = start
+      compileExpr()
+      return 0
+    }
   }
   if at(pos) == "=" {
     pos = pos + 1
     destName = w
     compileExpr()
+    if inFn != 0 {
+      if destName == p1 {
+        emit("  movq %rax, -8(%rbp)\n")
+        return 0
+      }
+      if destName == p2 {
+        emit("  movq %rax, -16(%rbp)\n")
+        return 0
+      }
+    }
     emit("  movq %rax, " + destName + "(%rip)\n")
     return 0
   }
+  if at(pos) == "(" {
+    if w != "" {
+      name = w
+      pos = pos + 1
+      p1 = ""
+      p2 = ""
+      skip()
+      if at(pos) != ")" {
+        p1 = word()
+        skip()
+        if at(pos) == "," {
+          pos = pos + 1
+          p2 = word()
+          skip()
+        }
+      }
+      if at(pos) == ")" { pos = pos + 1 }
+      skip()
+      inFn = 1
+      labelN = labelN + 1
+      skipN = labelN
+      emit("  jmp .Lskip" + skipN + "\n")
+      emit(".globl xae_" + name + "\nxae_" + name + ":\n  pushq %rbp\n  movq %rsp, %rbp\n  subq $16, %rsp\n")
+      if p1 != "" { emit("  movq %rdi, -8(%rbp)\n") }
+      if p2 != "" { emit("  movq %rsi, -16(%rbp)\n") }
+      compileBlock()
+      emit("  leave\n  ret\n")
+      emit(".Lskip" + skipN + ":\n")
+      inFn = 0
+      p1 = ""
+      p2 = ""
+      return 0
+    }
+  }
   if at(pos) == "{" {
     inFn = 1
+    labelN = labelN + 1
+    skipN = labelN
+    emit("  jmp .Lskip" + skipN + "\n")
     emit(".globl xae_" + w + "\nxae_" + w + ":\n  pushq %rbp\n  movq %rsp, %rbp\n")
     compileBlock()
     emit("  leave\n  ret\n")
+    emit(".Lskip" + skipN + ":\n")
     inFn = 0
     return 0
   }
+  if inFn != 0 {
+    pos = start
+    compileExpr()
+    return 0
+  }
+  bad = 1
+  pos = len(src)
   0
 }
 
@@ -434,5 +582,10 @@ while pos < len(src) {
 }
 emit("  movl $0, %eax\n  leave\n  ret\n")
 emit(".globl xae_overflow\nxae_overflow:\n  movl $1, %edi\n  call exit\n")
-writeFile("out.s", out)
-say 0
+if bad == 0 {
+  writeFile("out.s", out)
+  say 0
+}
+if bad != 0 {
+  say 1 / 0
+}

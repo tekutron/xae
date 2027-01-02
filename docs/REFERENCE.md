@@ -112,7 +112,7 @@ ab
 
 ## Lists
 
-`[1, 2, 3]` is a list. It runs in the full language and on the native machine. `vec` stays the packed vector of numbers. A list may hold numbers, text, and other values. `==` compares items. `examples/hw/list.xae` is the native run of the same program.
+`[1, 2, 3]` is a list. It runs in the full language and on the native machine. `vec` stays the packed vector of numbers. A list may hold numbers, text, and other values. `==` compares items, and `[1] == [1.0]` is true. `+` joins text even when the text comes from an index or a record field. `examples/hw/list.xae` is the native run of the same program.
 
 `examples/lang/list.xae` prints:
 
