@@ -11,6 +11,11 @@ export function runtimeAsm(target?: "arm64" | "aarch64-macos" | "riscv64-linux" 
   const compiled = compileMachine(source, { box: false, runtime: true, target });
   if (!compiled.ok) throw new Error(compiled.reason);
   let body = stripRuntime(compiled.asm, target);
+  if (target === "riscv64-linux") {
+    body = body.replaceAll("beqz t1, xae_overflow", "bnez t1, .Lrt_ok_div\n  tail xae_overflow\n.Lrt_ok_div:");
+    body = body.replace(/\b(j|beqz|bnez|bgez|bltz) ([^,\n]+, )?xae_overflow/g, (all) => all.replace("xae_overflow", ".Lrt_far_overflow"));
+    body += "\n.Lrt_far_overflow:\n  tail xae_overflow\n";
+  }
   if (target === "aarch64-macos") {
     body = body.replaceAll("_xae_overflow", "Lrt_overflow");
     body += "\nLrt_overflow:\n  mov w0, #1\n  bl _exit\n";
@@ -136,6 +141,39 @@ xae_sys_flush:
 .globl xae_sys_pid
 xae_sys_pid:
   li a7, 172
+  ecall
+  ret
+.globl xae_sys_open
+xae_sys_open:
+  mv a1, a0
+  li a0, -100
+  li a2, 0
+  li a3, 0
+  li a7, 56
+  ecall
+  ret
+.globl xae_sys_creat
+xae_sys_creat:
+  mv a1, a0
+  li a0, -100
+  li a2, 577
+  li a3, 420
+  li a7, 56
+  ecall
+  ret
+.globl xae_sys_read
+xae_sys_read:
+  li a7, 63
+  ecall
+  ret
+.globl xae_sys_write
+xae_sys_write:
+  li a7, 64
+  ecall
+  ret
+.globl xae_sys_close
+xae_sys_close:
+  li a7, 57
   ecall
   ret
 .globl xae_band
@@ -277,6 +315,26 @@ xae_sys_pid:
   call GetCurrentProcessId
   addq $40, %rsp
   ret
+.globl xae_sys_open
+xae_sys_open:
+  movq $-1, %rax
+  ret
+.globl xae_sys_creat
+xae_sys_creat:
+  movq $-1, %rax
+  ret
+.globl xae_sys_read
+xae_sys_read:
+  movq $-1, %rax
+  ret
+.globl xae_sys_write
+xae_sys_write:
+  movq $-1, %rax
+  ret
+.globl xae_sys_close
+xae_sys_close:
+  xorl %eax, %eax
+  ret
 .globl xae_band
 xae_band:
   movq %rcx, %rax
@@ -389,6 +447,50 @@ xae_sys_flush:
 .globl xae_sys_pid
 xae_sys_pid:
   movq $39, %rax
+  syscall
+  ret
+.globl xae_sys_open
+xae_sys_open:
+  movq %rdi, %r10
+  movq $2, %rax
+  movq %r10, %rdi
+  xorl %esi, %esi
+  syscall
+  ret
+.globl xae_sys_creat
+xae_sys_creat:
+  movq %rdi, %r10
+  movq $2, %rax
+  movq %r10, %rdi
+  movq $577, %rsi
+  movq $420, %rdx
+  syscall
+  ret
+.globl xae_sys_read
+xae_sys_read:
+  movq %rdx, %r10
+  movq %rsi, %r11
+  movq %rdi, %r9
+  movq $0, %rax
+  movq %r9, %rdi
+  movq %r11, %rsi
+  movq %r10, %rdx
+  syscall
+  ret
+.globl xae_sys_write
+xae_sys_write:
+  movq %rdx, %r10
+  movq %rsi, %r11
+  movq %rdi, %r9
+  movq $1, %rax
+  movq %r9, %rdi
+  movq %r11, %rsi
+  movq %r10, %rdx
+  syscall
+  ret
+.globl xae_sys_close
+xae_sys_close:
+  movq $3, %rax
   syscall
   ret
 .globl xae_band
@@ -510,6 +612,39 @@ xae_sys_flush:
 .globl xae_sys_pid
 xae_sys_pid:
   mov x8, #172
+  svc #0
+  ret
+.globl xae_sys_open
+xae_sys_open:
+  mov x1, x0
+  mov x0, #-100
+  mov x2, #0
+  mov x3, #0
+  mov x8, #56
+  svc #0
+  ret
+.globl xae_sys_creat
+xae_sys_creat:
+  mov x1, x0
+  mov x0, #-100
+  mov x2, #577
+  mov x3, #420
+  mov x8, #56
+  svc #0
+  ret
+.globl xae_sys_read
+xae_sys_read:
+  mov x8, #63
+  svc #0
+  ret
+.globl xae_sys_write
+xae_sys_write:
+  mov x8, #64
+  svc #0
+  ret
+.globl xae_sys_close
+xae_sys_close:
+  mov x8, #57
   svc #0
   ret
 .globl xae_band
@@ -634,6 +769,26 @@ _xae_sys_pid:
   stp x29, x30, [sp, #-16]!
   bl _getpid
   ldp x29, x30, [sp], #16
+  ret
+.globl _xae_sys_open
+_xae_sys_open:
+  mov x0, #-1
+  ret
+.globl _xae_sys_creat
+_xae_sys_creat:
+  mov x0, #-1
+  ret
+.globl _xae_sys_read
+_xae_sys_read:
+  mov x0, #-1
+  ret
+.globl _xae_sys_write
+_xae_sys_write:
+  mov x0, #-1
+  ret
+.globl _xae_sys_close
+_xae_sys_close:
+  mov x0, #0
   ret
 .globl _xae_band
 _xae_band:

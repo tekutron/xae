@@ -32,6 +32,8 @@ export const HOST_CALLS: Record<string, string> = {
   gpu: "metal",
   devmap: "device",
   layer: "layer",
+  readFile: "files",
+  writeFile: "files",
 };
 export const CAP_PERMITS = ["steps", "output", "depth", "range", "dim", "merges"] as const;
 

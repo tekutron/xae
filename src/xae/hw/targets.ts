@@ -1,6 +1,6 @@
 import type { Insn } from "./box.ts";
 
-type FnEmit = { name: string; params: number; locals: number; scratch: number; insns: Insn[]; refs?: number[]; plain?: boolean; raw?: boolean };
+type FnEmit = { name: string; params: number; locals: number; scratch: number; insns: Insn[]; refs?: number[]; plain?: boolean; raw?: boolean; legacy?: boolean };
 type Image = { fns: FnEmit[]; main: FnEmit; host: boolean; strs: string[]; names: string[] };
 
 const AARG = ["x0", "x1", "x2", "x3", "x4", "x5"];
@@ -75,7 +75,11 @@ function aprint(fn: FnEmit, macho = false): string {
   lines.push("stp x29, x30, [sp, #-16]!", "mov x29, sp", `sub sp, sp, #${bytes(fn)}`);
   for (let i = 0; i < fn.params; i++) {
     if (fn.refs?.includes(i)) lines.push(`str ${AARG[i]}, ${amem(i)}`);
-    else lines.push(`mov x0, ${AARG[i]}`, ...shield(macho), `str x0, ${amem(i)}`);
+    else {
+      lines.push(`mov x0, ${AARG[i]}`);
+      if (!fn.raw) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
+      lines.push(`str x0, ${amem(i)}`);
+    }
   }
   const temp = (i: number) => amem(fn.locals + fn.scratch + i);
   for (const insn of fn.insns) {
@@ -90,6 +94,7 @@ function aprint(fn: FnEmit, macho = false): string {
     } else if (insn.op === "fcmp") {
       const cond = insn.cc === "lt" ? "mi" : insn.cc === "le" ? "ls" : insn.cc === "gt" ? "gt" : insn.cc === "ge" ? "ge" : insn.cc === "eq" ? "eq" : "ne";
       lines.push("fmov d0, x0", `ldr x11, ${amem(insn.slot)}`, "fmov d1, x11", "fcmp d0, d1", `cset x0, ${cond}`);
+      if (!fn.legacy) lines.push("cmp x0, #0", ...page("x9", ".Lxae_true"), "ldr x10, =18014398509481984", "orr x9, x9, x10", ...page("x11", ".Lxae_false"), "orr x11, x11, x10", "csel x0, x9, x11, ne");
     } else if (insn.op === "callptr") {
       lines.push("mov x16, x0");
       for (let i = 0; i < insn.n; i++) lines.push(`ldr ${AARG[i]}, ${temp(i)}`);
@@ -118,15 +123,22 @@ function aprint(fn: FnEmit, macho = false): string {
       if (macho) lines.push("sub sp, sp, #16", "str x0, [sp]", ...page("x0", ".Lxae_ffmt"), `bl ${sym("printf")}`, "add sp, sp, #16");
       else lines.push("fmov d0, x0", ...page("x0", ".Lxae_ffmt"), "bl printf");
     }
+    else if (insn.op === "gload") lines.push(...page("x0", `.Lxae_g${insn.id}`), `ldr x0, [x0]`);
+    else if (insn.op === "gstore") lines.push("mov x9, x0", ...page("x10", `.Lxae_g${insn.id}`), "str x9, [x10]");
     else if (insn.op === "load") lines.push(`ldr x0, ${amem(insn.slot)}`);
     else if (insn.op === "shield") lines.push(...shield(macho));
     else if (insn.op === "lit") lines.push(...page("x0", `.Lxae_s${insn.id}`), "ldr x10, =18014398509481984", "orr x0, x0, x10");
     else if (insn.op === "nul") lines.push(...page("x0", ".Lxae_null"), "ldr x10, =18014398509481984", "orr x0, x0, x10");
-    else if (insn.op === "not") lines.push("mov x8, x0", ...page("x9", ".Lxae_null"), "ldr x10, =18014398509481984", "orr x9, x9, x10", "cmp x8, #0", "cset x0, eq", "cmp x8, x9", "cset x9, eq", "orr x0, x0, x9");
+    else if (insn.op === "btrue") lines.push(...page("x0", ".Lxae_true"), "ldr x10, =18014398509481984", "orr x0, x0, x10");
+    else if (insn.op === "bfalse") lines.push(...page("x0", ".Lxae_false"), "ldr x10, =18014398509481984", "orr x0, x0, x10");
+    else if (insn.op === "not") {
+      if (fn.legacy) lines.push("mov x8, x0", ...page("x9", ".Lxae_null"), "ldr x10, =18014398509481984", "orr x9, x9, x10", "cmp x8, #0", "cset x0, eq", "cmp x8, x9", "cset x9, eq", "orr x0, x0, x9");
+      else lines.push("mov x8, x0", ...page("x9", ".Lxae_false"), "ldr x10, =18014398509481984", "orr x9, x9, x10", "cmp x8, x9", "cset x0, eq", ...page("x9", ".Lxae_null"), "orr x9, x9, x10", "cmp x8, x9", "cset x9, eq", "orr x0, x0, x9", "cmp x0, #0", ...page("x9", ".Lxae_true"), "orr x9, x9, x10", ...page("x11", ".Lxae_false"), "orr x11, x11, x10", "csel x0, x9, x11, ne");
+    }
     else if (insn.op === "sym") lines.push(...page("x0", `.Lxae_n${insn.id}`));
     else if (insn.op === "store") {
       if (insn.dyn) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
-      else if (!insn.proven && !insn.ref) lines.push(...shield(macho));
+      else if (!insn.proven && !insn.ref && !fn.raw) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
       lines.push(`str x0, ${amem(insn.slot)}`);
     }
     else if (insn.op === "add") lines.push(`ldr x11, ${amem(insn.slot)}`, ...(insn.bare ? ["add x0, x0, x11"] : ["adds x0, x0, x11", `b.vs ${trap}`]));
@@ -147,23 +159,38 @@ function aprint(fn: FnEmit, macho = false): string {
         else lines.push("mov x0, x12");
       }
     } else if (insn.op === "neg") lines.push("negs x0, x0", `b.vs ${trap}`);
-    else if (insn.op === "cmp") lines.push(`ldr x11, ${amem(insn.slot)}`, "cmp x0, x11", `cset x0, ${CC[insn.cc]}`);
-    else if (insn.op === "cmpi") lines.push(`ldr x11, =${insn.value}`, "cmp x0, x11", `cset x0, ${CC[insn.cc]}`);
-    else if (insn.op === "arg") lines.push(...(insn.raw ? [] : shield(macho)), `str x0, ${temp(insn.i)}`);
-    else if (insn.op === "argslot") lines.push(`ldr x0, ${amem(insn.slot)}`, ...(insn.raw ? [] : shield(macho)), `str x0, ${temp(insn.i)}`);
+    else if (insn.op === "cmp") {
+      lines.push(`ldr x11, ${amem(insn.slot)}`, "cmp x0, x11", `cset x0, ${CC[insn.cc]}`);
+      if (!fn.legacy) lines.push("cmp x0, #0", ...page("x9", ".Lxae_true"), "ldr x10, =18014398509481984", "orr x9, x9, x10", ...page("x11", ".Lxae_false"), "orr x11, x11, x10", "csel x0, x9, x11, ne");
+    } else if (insn.op === "cmpi") {
+      lines.push(`ldr x11, =${insn.value}`, "cmp x0, x11", `cset x0, ${CC[insn.cc]}`);
+      if (!fn.legacy) lines.push("cmp x0, #0", ...page("x9", ".Lxae_true"), "ldr x10, =18014398509481984", "orr x9, x9, x10", ...page("x11", ".Lxae_false"), "orr x11, x11, x10", "csel x0, x9, x11, ne");
+    }
+    else if (insn.op === "arg") {
+      if (!insn.raw && !fn.raw) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
+      lines.push(`str x0, ${temp(insn.i)}`);
+    } else if (insn.op === "argslot") {
+      lines.push(`ldr x0, ${amem(insn.slot)}`);
+      if (!insn.raw && !fn.raw) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
+      lines.push(`str x0, ${temp(insn.i)}`);
+    }
     else if (insn.op === "call") {
       if (!insn.direct) for (let i = 0; i < insn.n; i++) lines.push(`ldr ${AARG[i]}, ${temp(i)}`);
       lines.push(`bl ${sym(insn.foreign || insn.name.startsWith("xaert_") ? insn.name : `xae_${insn.name}`)}`);
     }     else if (insn.op === "say") {
       if (insn.ref || insn.dyn) lines.push(`bl ${sym("xaert_say")}`);
       else {
-        if (!insn.proven) lines.push(...shield(macho));
-        if (macho) lines.push("sub sp, sp, #16", "str x0, [sp]", ...page("x0", ".Lxae_fmt"), `bl ${sym("printf")}`, "add sp, sp, #16");
-        else lines.push("mov x1, x0", ...page("x0", ".Lxae_fmt"), "bl printf");
+        if (!insn.proven && !fn.raw) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
+        const sayId = armSum++;
+        lines.push("mov x8, x0", ...page("x9", ".Lxae_true"), "ldr x10, =18014398509481984", "orr x9, x9, x10", "cmp x8, x9", `b.eq ${loc(`.Lxae_sayt${sayId}`)}`);
+        lines.push(...page("x9", ".Lxae_false"), "orr x9, x9, x10", "cmp x8, x9", `b.eq ${loc(`.Lxae_sayf${sayId}`)}`);
+        if (macho) lines.push("sub sp, sp, #16", "str x8, [sp]", ...page("x0", ".Lxae_fmt"), `bl ${sym("printf")}`, "add sp, sp, #16");
+        else lines.push("mov x1, x8", ...page("x0", ".Lxae_fmt"), "bl printf");
+        lines.push(`b ${loc(`.Lxae_sayd${sayId}`)}`, `${loc(`.Lxae_sayt${sayId}`)}:`, ...page("x0", ".Lxae_true_text"), `bl ${sym("puts")}`, `b ${loc(`.Lxae_sayd${sayId}`)}`, `${loc(`.Lxae_sayf${sayId}`)}:`, ...page("x0", ".Lxae_false_text"), `bl ${sym("puts")}`, `${loc(`.Lxae_sayd${sayId}`)}:`);
       }
     } else if (insn.op === "ret") {
       if (insn.dyn) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
-      else if (!insn.proven && !insn.ref) lines.push(...shield(macho));
+      else if (!insn.proven && !insn.ref && !fn.raw) lines.push("asr x10, x0, #54", "cmp x10, #1", "b.eq 1f", ...shield(macho), "1:");
       lines.push("mov sp, x29", "ldp x29, x30, [sp], #16", "ret");
     }
     else if (insn.op === "label") lines.push(`${loc(insn.name)}:`);
@@ -171,6 +198,9 @@ function aprint(fn: FnEmit, macho = false): string {
     else if (insn.op === "jz") {
       lines.push(`cbz x0, ${loc(insn.name)}`);
       if (!fn.plain) lines.push(...page("x9", ".Lxae_null"), "ldr x10, =18014398509481984", "orr x9, x9, x10", "cmp x0, x9", `b.eq ${loc(insn.name)}`);
+    } else if (insn.op === "jfalse") {
+      lines.push(...page("x9", ".Lxae_false"), "ldr x10, =18014398509481984", "orr x9, x9, x10", "cmp x0, x9", `b.eq ${loc(insn.name)}`);
+      lines.push(...page("x9", ".Lxae_null"), "orr x9, x9, x10", "cmp x0, x9", `b.eq ${loc(insn.name)}`);
     }
     else if (insn.op === "trap") lines.push(`b ${trap}`);
     else if (insn.op === "pcount") {
@@ -342,8 +372,20 @@ export function assembleArm64(image: Image): string {
     ".Lxae_null:",
     "  .quad 5",
     "  .quad 0",
+    ".Lxae_false:",
+    "  .quad 7",
+    "  .quad 0",
+    ".Lxae_true:",
+    "  .quad 8",
+    "  .quad 0",
+    ".Lxae_true_text:",
+    '  .asciz "true"',
+    ".Lxae_false_text:",
+    '  .asciz "false"',
     ...image.strs.flatMap((text, i) => [".balign 8", `.Lxae_s${i}:`, "  .quad 1", `  .quad ${textPoints(text)}`, `  .asciz "${gasText(text)}"`]),
     ...image.names.flatMap((text, i) => [`.Lxae_n${i}:`, `  .asciz "${gasText(text)}"`]),
+    ".bss",
+    ...Array.from({ length: 64 }, (_, id) => `.Lxae_g${id}:\n  .quad 0`),
     ".text",
     ...image.fns.map((fn) => aprint(fn)),
     ...(image.host ? [aprint(image.main)] : []),
@@ -375,6 +417,11 @@ export function assembleMachO(image: Image): string {
     ...data(".Lxae_hi", ["  .quad 9007199254740991"]),
     ...data(".Lxae_lo", ["  .quad -9007199254740991"]),
     ...data(".Lxae_null", ["  .quad 5", "  .quad 0"]),
+    ...data(".Lxae_false", ["  .quad 7", "  .quad 0"]),
+    ...data(".Lxae_true", ["  .quad 8", "  .quad 0"]),
+    ...data(".Lxae_true_text", ['  .asciz "true"']),
+    ...data(".Lxae_false_text", ['  .asciz "false"']),
+    ...Array.from({ length: 64 }, (_, id) => data(`.Lxae_g${id}`, ["  .quad 0"])).flat(),
     ...image.strs.flatMap((text, i) => data(`.Lxae_s${i}`, ["  .quad 1", `  .quad ${textPoints(text)}`, `  .asciz "${gasText(text)}"`])),
     ...image.names.flatMap((text, i) => data(`.Lxae_n${i}`, [`  .asciz "${gasText(text)}"`])),
     "",

@@ -10,7 +10,7 @@
 | `"aarch64-macos"` | Apple arm64 Mach-O assembly | assembled here, not run |
 | `"x86_64-macos"` | Apple x86-64 Mach-O assembly | assembled with `clang --target=x86_64-apple-macos12`, not run |
 | `"x86_64-windows"` | Microsoft x64 assembly | Layer 1 runtime links with `x86_64-w64-mingw32-gcc`, not run |
-| `"wasm32"` | WebAssembly module | run inside Node, including `numeric.xae` |
+| `"wasm32"` | WebAssembly module | run inside Node for the integer, float, and boolean subset, including `numeric.xae` |
 | `"ptx"` | PTX for sm_75 | text only |
 | `"metal"` | Metal Shading Language | text only |
 | `"spirv"` | SPIR-V compute kernel | assembled with `spirv-as` and checked with `spirv-val` |

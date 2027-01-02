@@ -1,9 +1,10 @@
-import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, copyFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compileMachine } from "./hw/machine.ts";
+import { runtimeAsm } from "./hw/runtime.ts";
 import { emitNativeSeed } from "./nemit.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,52 +21,47 @@ export function selfhostError(): string {
   return lastError;
 }
 
-function stage1(source: string): string | null {
-  const hash = createHash("sha256").update(source).digest("hex").slice(0, 16);
-  const dir = join(tmpdir(), `xae-selfhost-${hash}`);
+function stage1(): string | null {
+  const dir = join(tmpdir(), "xae-selfhost-asm");
   const bin = join(dir, "cc");
   if (existsSync(bin)) return bin;
-  const previous = process.env.XAE_NATIVE_SEED;
-  process.env.XAE_NATIVE_SEED = "1";
-  const code = emitNativeSeed(source);
-  if (previous === undefined) delete process.env.XAE_NATIVE_SEED;
-  else process.env.XAE_NATIVE_SEED = previous;
-  if (!code) {
-    lastError = "the bootstrap compiler could not lower the Xae compiler";
+  const compiled = compileMachine(compilerSource(), { box: false });
+  if (!compiled.ok) {
+    lastError = compiled.reason;
     return null;
   }
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, "cc.c");
-  writeFileSync(file, code);
-  const tmpBin = `${bin}.${process.pid}`;
+  writeFileSync(join(dir, "cc.s"), compiled.asm);
+  writeFileSync(join(dir, "rt.s"), runtimeAsm());
   try {
-    execFileSync("gcc", ["-O2", "-std=c11", "-o", tmpBin, file, "-lm"], { stdio: "pipe" });
-    renameSync(tmpBin, bin);
+    execFileSync("gcc", ["-o", bin, join(dir, "cc.s"), join(dir, "rt.s"), "-lm"], { stdio: "pipe" });
   } catch (err) {
-    lastError = err instanceof Error ? err.message : "bootstrap gcc failed";
+    lastError = err instanceof Error ? err.message : "bootstrap assemble failed";
     return null;
   }
   return bin;
 }
 
 export function emitSelf(source: string): string | null {
-  const compiler = compilerSource();
-  const bin = stage1(compiler);
+  const bin = stage1();
   if (!bin) return null;
   const dir = mkdtempSync(join(tmpdir(), "xae-cc-"));
-  writeFileSync(join(dir, "input.aeg"), source.endsWith("\n") ? source : source + "\n");
-  copyFileSync(PRELUDE_PATH, join(dir, "prelude.txt"));
-  const ran = spawnSync(bin, [dir, "8000000"], { encoding: "utf8" });
+  writeFileSync(join(dir, "input.xae"), source.endsWith("\n") ? source : source + "\n");
+  const ran = spawnSync(bin, [], { encoding: "utf8", cwd: dir });
   if (ran.status !== 0) {
     lastError = (ran.stderr ?? "").trim() || "the self-hosted compiler rejected the program";
     return null;
   }
-  return ran.stdout ?? "";
+  try {
+    return readFileSync(join(dir, "out.s"), "utf8");
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : "the self-hosted compiler wrote no assembly";
+    return null;
+  }
 }
 
 export function emitNative(source: string): string | null {
-  if (process.env.XAE_NATIVE_SEED === "1") return emitNativeSeed(source);
-  return emitSelf(source);
+  return emitNativeSeed(source);
 }
 
 export { emitNativeSeed };

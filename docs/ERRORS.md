@@ -83,7 +83,7 @@ The process exits with status 1. Integer traps print nothing. `guard` and heap e
 | `out of memory` | The values still held do not fit under the heap ceiling (one quarter of host RAM), a page could not be committed, or a printed value did not fit the show buffer. A temporary that dies at the end of a loop is reused. | Keep fewer values live at once, or print a shorter value. |
 | `could not read host memory` | The runtime could not read `hw.memsize` or `sysinfo`. | Run on a host that reports its RAM. |
 | `mem needs permit memory` | `mem` was called with no `permit memory`. The same shape is `syscall` / `permit syscall`, `libcall` / `permit libsystem`, `simd` / `permit simd`, `gpu` / `permit metal`, `devmap` / `permit device`, and `layer` / `permit layer`. | Open the permit at the top of the file. See `examples/hw/access.xae` and `examples/errors/permit.xae`. |
-| `guard failed` | `guard` with no message saw a zero condition. | Change the condition or add a message. |
+| `guard failed` | `guard` with no message saw `false` or `null`. | Change the condition or add a message. |
 | `need n` and any other guard message | The message expression on a failing guard. | Same as `guard failed`, with your text. |
 | `len() expects text, a list, a vector, or a tensor` | `len` of a number. | Pass text or a `vec`. |
 | `only text and lists can be indexed` | Index of a number or other non-indexable value. | Index text or a `vec`. |
