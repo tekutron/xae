@@ -28,7 +28,8 @@ function execute(asm: string) {
   const file = join(dir, "prog.s");
   writeFileSync(file, asm);
   const bin = join(dir, "prog");
-  execFileSync("gcc", ["-o", bin, file], { stdio: "pipe" });
+  const link = asm.includes("xaert_") ? ["-o", bin, file, runtime] : ["-o", bin, file];
+  execFileSync("gcc", link, { stdio: "pipe" });
   return spawnSync(bin, { encoding: "utf8" });
 }
 

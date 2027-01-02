@@ -79,7 +79,7 @@ In the full language, numbers are JavaScript numbers. Overflow becomes non-finit
 
 ## Booleans and truth
 
-`true` and `false` are booleans. Comparisons return a boolean in the full language and on the native machine.
+`true` and `false` are booleans. Comparisons return a boolean in the full language and on the native machine. Text compares by character order. `+` joins text with a number. `==` and `!=` answer false or true when the kinds differ. Other mixed operators stop the program.
 
 Truth is the same in the two runners. Only `false` and `null` are false. `0` is true. `guard 0` passes. Comparisons print `true` or `false`. `examples/hw/null.xae` prints `null`, `true`, `false`, `true`, `5`, `null`, `0`, and `null`.
 

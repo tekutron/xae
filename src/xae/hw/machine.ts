@@ -412,10 +412,21 @@ function evalExpr(expr: HwExpr, env: Env, fns: Map<string, HwFn>, fuel: { n: num
     if (ls === "str" || rs === "str") return hwConcat(heap, l, r);
     if (ls === "vec" || rs === "vec") return hwVadd(heap, l, r);
   }
-  if ((expr.op === "-" || expr.op === "*" || expr.op === "/") && (isRef(l) || isRef(r))) {
+  if ((expr.op === "-" || expr.op === "*" || expr.op === "/" || expr.op === "%") && (isRef(l) || isRef(r))) {
+    const ls = isRef(l) ? objKind(heap, l) : "int";
+    const rs = isRef(r) ? objKind(heap, r) : "int";
+    if (ls !== "vec" && rs !== "vec") throw new Error("can't combine those values");
     if (expr.op === "-") return hwVsub(heap, l, r);
     if (expr.op === "*") return hwVmul(heap, l, r);
+    if (expr.op === "%") throw new Error("can't combine those values");
     return hwVdiv(heap, l, r);
+  }
+  if ((expr.op === "<" || expr.op === "<=" || expr.op === ">" || expr.op === ">=") && (isRef(l) || isRef(r))) {
+    if (!isRef(l) || !isRef(r) || objKind(heap, l) !== "str" || objKind(heap, r) !== "str") throw new Error("can't compare those values");
+    const ls = show(heap, l, false);
+    const rs = show(heap, r, false);
+    const bit = expr.op === "<" ? ls < rs : expr.op === "<=" ? ls <= rs : expr.op === ">" ? ls > rs : ls >= rs;
+    return runtimeMode ? (bit ? 1n : 0n) : boolRef(bit);
   }
   if ((expr.op === "==" || expr.op === "!=") && (isRef(l) || isRef(r))) {
     const bit = hwEq(heap, l, r);
@@ -815,8 +826,9 @@ function kindOf(expr: HwExpr, ctx: Ctx): Kind {
   if (expr.k === "bin") {
     const l = kindOf(expr.l, ctx);
     const r = kindOf(expr.r, ctx);
+    if (expr.op === "+" && (l === "str" || r === "str")) return "str";
     if (l === "float" || r === "float") return expr.op === "<" || expr.op === "<=" || expr.op === ">" || expr.op === ">=" || expr.op === "==" || expr.op === "!=" ? "bool" : "float";
-    if (l === "str" || r === "str") return expr.op === "+" ? "str" : "bool";
+    if (l === "str" || r === "str") return "bool";
     if (l === "vec" || r === "vec") return "vec";
     if (expr.op === "<" || expr.op === "<=" || expr.op === ">" || expr.op === ">=" || expr.op === "==" || expr.op === "!=") return "bool";
     if (l === "any" || r === "any" || l === "bool" || r === "bool") return "any";
@@ -1016,11 +1028,26 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     ctx.scratch -= saved.length;
     return parts;
   }
+  if (expr.k === "bin" && expr.op === "+" && (kindOf(expr.l, ctx) === "str" || kindOf(expr.r, ctx) === "str")) {
+    const text = (part: HwExpr): Insn[] => {
+      const lowered = lowerExpr(part, ctx);
+      return kindOf(part, ctx) === "float" ? [...lowered, { op: "arg", i: 0, raw: true }, { op: "call", name: "xaert_ftext", n: 1, foreign: true }] : lowered;
+    };
+    return runtime("xaert_concat", [text(expr.l), text(expr.r)], [true, true], ctx);
+  }
   if (expr.k === "bin" && (kindOf(expr.l, ctx) === "float" || kindOf(expr.r, ctx) === "float")) {
+    const numeric = (k: Kind) => k === "float" || k === "int" || k === "any";
+    if (expr.op === "==" || expr.op === "!=") {
+      const eq = callRuntime("xaert_eq", [{ expr: expr.l, raw: true }, { expr: expr.r, raw: true }], ctx);
+      return [...eq, { op: "cmpi", cc: expr.op === "==" ? "eq" : "ne", value: 1n }];
+    }
+    if (!numeric(kindOf(expr.l, ctx)) || !numeric(kindOf(expr.r, ctx))) return [{ op: "trap" }];
     const parts = [...lowerExpr(expr.l, ctx)];
+    if (kindOf(expr.l, ctx) === "any") parts.push({ op: "arg", i: 0, raw: true }, { op: "call", name: "xaert_need_num", n: 1, foreign: true });
     if (kindOf(expr.l, ctx) !== "float") parts.push({ op: "i2f" });
     const slot = alloc(ctx);
     const right = [...lowerExpr(expr.r, ctx)];
+    if (kindOf(expr.r, ctx) === "any") right.push({ op: "arg", i: 0, raw: true }, { op: "call", name: "xaert_need_num", n: 1, foreign: true });
     if (kindOf(expr.r, ctx) !== "float") right.push({ op: "i2f" });
     parts.push({ op: "store", slot, proven: true }, ...right);
     const slotR = alloc(ctx);
@@ -1029,8 +1056,8 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     else if (expr.op === "-") parts.push({ op: "fsub", slot: slotR });
     else if (expr.op === "*") parts.push({ op: "fmul", slot: slotR });
     else if (expr.op === "/") parts.push({ op: "fdiv", slot: slotR });
-    else if (expr.op === "<" || expr.op === "<=" || expr.op === ">" || expr.op === ">=" || expr.op === "==" || expr.op === "!=") {
-      parts.push({ op: "fcmp", cc: expr.op === "<" ? "lt" : expr.op === "<=" ? "le" : expr.op === ">" ? "gt" : expr.op === ">=" ? "ge" : expr.op === "==" ? "eq" : "ne", slot: slotR });
+    else if (expr.op === "<" || expr.op === "<=" || expr.op === ">" || expr.op === ">=") {
+      parts.push({ op: "fcmp", cc: expr.op === "<" ? "lt" : expr.op === "<=" ? "le" : expr.op === ">" ? "gt" : "ge", slot: slotR });
     } else fail(`operator ${expr.op} is outside this hardware subset`);
     ctx.scratch -= 2;
     return parts;
@@ -1043,6 +1070,16 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
     }
     if (op === "+" && (kindOf(expr.l, ctx) !== "int" || kindOf(expr.r, ctx) !== "int") && kindOf(expr.l, ctx) !== "float" && kindOf(expr.r, ctx) !== "float") {
       return callRuntime("xaert_add", [{ expr: expr.l, raw: true }, { expr: expr.r, raw: true }], ctx);
+    }
+    if ((op === "-" || op === "*" || op === "/" || op === "%") && (kindOf(expr.l, ctx) !== "int" || kindOf(expr.r, ctx) !== "int")) {
+      const numeric = (k: Kind) => k === "int" || k === "any";
+      if (!numeric(kindOf(expr.l, ctx)) || !numeric(kindOf(expr.r, ctx))) return [{ op: "trap" }];
+      const left = [...lowerExpr(expr.l, ctx), { op: "arg" as const, i: 0, raw: true }, { op: "call" as const, name: "xaert_need_num", n: 1, foreign: true }];
+      const slotL = alloc(ctx);
+      const right = [...lowerExpr(expr.r, ctx), { op: "arg" as const, i: 0, raw: true }, { op: "call" as const, name: "xaert_need_num", n: 1, foreign: true }];
+      const slotR = alloc(ctx);
+      const arith = op === "-" ? "sub" : op === "*" ? "mul" : op === "/" ? "div" : "rem";
+      return [...left, { op: "store", slot: slotL, dyn: true }, ...right, { op: "store", slot: slotR, dyn: true }, { op: "load", slot: slotL }, { op: arith, slot: slotR }];
     }
     if ((op === "+" || op === "-" || op === "*" || op === "/" || op === "%") && kindOf(expr.l, ctx) !== "vec" && kindOf(expr.r, ctx) !== "vec" && kindOf(expr.l, ctx) !== "str" && kindOf(expr.r, ctx) !== "str") {
       const mark = ctx.scratch;
@@ -1064,13 +1101,9 @@ function lowerExpr(expr: HwExpr, ctx: Ctx): Insn[] {
       return [...eq, { op: "cmpi", cc: op === "==" ? "eq" : "ne", value: 1n }];
     }
     if (op === "<" || op === "<=" || op === ">" || op === ">=") {
-      const mark = ctx.scratch;
-      const left = lowerExpr(expr.l, ctx);
-      const slotL = alloc(ctx);
-      const right = lowerExpr(expr.r, ctx);
-      const slotR = alloc(ctx);
-      ctx.scratch = mark;
-      return [...left, { op: "store", slot: slotL, dyn: true }, ...right, { op: "store", slot: slotR, dyn: true }, { op: "load", slot: slotL }, { op: "cmp", cc: op === "<" ? "lt" : op === "<=" ? "le" : op === ">" ? "gt" : "ge", slot: slotR }];
+      const order = callRuntime("xaert_order", [{ expr: expr.l, raw: true }, { expr: expr.r, raw: true }], ctx);
+      const cc = op === "<" ? "lt" : op === "<=" ? "le" : op === ">" ? "gt" : "ge";
+      return [...order, { op: "cmpi", cc, value: 0n }];
     }
     fail(`operator ${op} is outside this hardware subset`);
   }
@@ -1618,7 +1651,7 @@ function touchesFloat(list: HwStmt[]): boolean {
 function touchesData(list: HwStmt[]): boolean {
   const note = (expr: HwExpr): boolean => {
     if (expr.k === "name" && globalIds.has(expr.name)) return true;
-    if (expr.k === "null" || expr.k === "str" || expr.k === "vec" || expr.k === "list" || expr.k === "seal" || expr.k === "field" || expr.k === "index" || expr.k === "len" || expr.k === "fnum" || expr.k === "fnptr" || expr.k === "math") return true;
+    if (expr.k === "null" || expr.k === "bool" || expr.k === "str" || expr.k === "vec" || expr.k === "list" || expr.k === "seal" || expr.k === "field" || expr.k === "index" || expr.k === "len" || expr.k === "fnum" || expr.k === "fnptr" || expr.k === "math") return true;
     if (expr.k === "neg" || expr.k === "not") return note(expr.x);
     if (expr.k === "and" || expr.k === "or" || expr.k === "bin") return note(expr.l) || note(expr.r);
     if (expr.k === "call") return expr.args.some(note);
